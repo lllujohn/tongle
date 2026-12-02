@@ -43,12 +43,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] 单测全程 0 网络请求（断网环境下 `go test ./internal/checks/netinfo/...` 秒过）
-- [ ] 所有 Warn/Fail 均包含可操作的 `Fix`
+- [x] `make check` 全绿
+- [x] 单测全程 0 网络请求（断网环境下 `go test ./internal/checks/netinfo/...` 秒过）
+- [x] 所有 Warn/Fail 均包含可操作的 `Fix`
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/checks/netinfo/netinfo.go`、`internal/checks/netinfo/netinfo_test.go`、`docs/RULES.md`
+- 已知限制：IPv6 探测使用 `[2400:3200::1]:53` 和 `[2402:4e00::]:53` 的 TCP 53 握手探测（不发送任何用户数据），若校园网仅开放网页 80/443 而封禁 53/tcp 会被判为不通。
+- 待真机验证点：在双网卡（Wi-Fi + 有线）以及假 IPv6 校园网下实测输出文案。

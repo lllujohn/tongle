@@ -73,12 +73,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] 配置片段排版整洁、语法正确，区分 Clash Verge Rev (Mihomo) GUI 操作路径与 YAML 写法
-- [ ] 单测无真实 DNS / 网络调用
+- [x] `make check` 全绿
+- [x] 配置片段排版整洁、语法正确，区分 Clash Verge Rev (Mihomo) GUI 操作路径与 YAML 写法
+- [x] 单测无真实 DNS / 网络调用
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/checks/proxy/proxy.go`、`internal/checks/proxy/snippets.go`、`internal/checks/proxy/proxy_test.go`、`docs/RULES.md`
+- 已知限制：当在线 Tailscale peer 处于空闲态且 `Addrs` 为空时，外层打洞探测回退使用 `RouteTo(1.1.1.1)` 检查公网出站是否走代理 TUN（仅查内核路由表，不发包）。
+- 待真机验证点：在 macOS 上同时开启 Clash TUN (`utun1024`) 与 Tailscale (`utun6`) 实测 `tongle proxy-check --redact -v`。

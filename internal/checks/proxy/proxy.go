@@ -2,17 +2,23 @@
 //
 // 负责任务：T06（见 docs/tasks/T06-check-proxy.md）。
 // 核心判据：用 Platform.RouteTo 问系统"发往某 IP 实际走哪块网卡"（最长前缀匹配的最终结果），
-// 不靠肉眼读路由表。要查两类目标：
-//  1. Tailscale 地址（100.x / MagicDNS 100.100.100.100）是否走 Tailscale 网卡；
-//  2. 对端的真实公网地址 / DERP / STUN 服务器是否被代理 TUN 吃掉——这才是"明明能连但总走中继"的常见原因。
+// 不靠肉眼读路由表。
 package proxy
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"net/netip"
+	"strings"
+	"time"
 
 	"github.com/yuehan/tongle/internal/engine"
 	"github.com/yuehan/tongle/internal/finding"
+	"github.com/yuehan/tongle/internal/netx"
+	"github.com/yuehan/tongle/internal/platform"
+	"github.com/yuehan/tongle/internal/tsapi"
 )
 
 // Config 是检查参数。
@@ -23,15 +29,517 @@ type Config struct {
 }
 
 // Check 实现 engine.Check。
-type Check struct{ cfg Config }
+type Check struct {
+	cfg       Config
+	lookupIP4 func(ctx context.Context, host string) ([]netip.Addr, error)
+}
 
 // New 创建检查项。
-func New(cfg Config) *Check { return &Check{cfg: cfg} }
+func New(cfg Config) *Check {
+	return &Check{cfg: cfg, lookupIP4: defaultLookupIP4}
+}
 
 func (*Check) ID() string    { return "proxy" }
 func (*Check) Title() string { return "代理冲突" }
 
+// RouteCheck 记录一次针对特定目标的 RouteTo 查询结果。
+type RouteCheck struct {
+	Target netip.Addr
+	Route  platform.Route
+	Err    error
+}
+
+// ProxyTUN 记录识别出的代理 TUN 网卡及依据。
+type ProxyTUN struct {
+	Iface  platform.Interface
+	Reason string
+}
+
+// Facts 是 Analyze 需要的全部事实。
+type Facts struct {
+	Ifaces         []platform.Interface
+	IfacesErr      error
+	Table4         []platform.Route
+	Table4Err      error
+	ProxyTUNs      []ProxyTUN
+	HasTailscale   bool
+	TailscaleIfs   []platform.Interface
+	TSTargetChecks []RouteCheck
+	EndpointChecks []RouteCheck
+	LANCheck       *RouteCheck
+	MagicDNSName   string
+	MagicDNSAddrs  []netip.Addr
+	UserTargets    []netip.Addr
+}
+
+var splitRoutePrefixes = map[netip.Prefix]bool{
+	netip.MustParsePrefix("0.0.0.0/1"):     true,
+	netip.MustParsePrefix("128.0.0.0/1"):   true,
+	netip.MustParsePrefix("1.0.0.0/8"):     true,
+	netip.MustParsePrefix("2.0.0.0/7"):     true,
+	netip.MustParsePrefix("4.0.0.0/6"):     true,
+	netip.MustParsePrefix("8.0.0.0/5"):     true,
+	netip.MustParsePrefix("16.0.0.0/4"):    true,
+	netip.MustParsePrefix("32.0.0.0/3"):    true,
+	netip.MustParsePrefix("64.0.0.0/2"):    true,
+	netip.MustParsePrefix("64.0.0.0/3"):    true,
+	netip.MustParsePrefix("96.0.0.0/6"):    true,
+	netip.MustParsePrefix("100.128.0.0/9"): true,
+}
+
 func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
-	// TODO(T06)
-	return []finding.Finding{finding.NotImplemented("proxy", "代理与组网冲突检测", "T06-check-proxy.md")}
+	f := Facts{UserTargets: append([]netip.Addr(nil), c.cfg.Targets...)}
+
+	f.Ifaces, f.IfacesErr = env.Platform.Interfaces(ctx)
+	if f.IfacesErr != nil {
+		return Analyze(f)
+	}
+	f.Table4, f.Table4Err = env.Platform.RouteTable(ctx, platform.IPv4)
+	f.ProxyTUNs = detectProxyTUNs(f.Ifaces, f.Table4)
+
+	for _, it := range f.Ifaces {
+		if it.Up && platform.IsTailscale(it) {
+			f.HasTailscale = true
+			f.TailscaleIfs = append(f.TailscaleIfs, it)
+		}
+	}
+
+	var status *tsapi.Status
+	if cli, err := env.Platform.TailscaleCLI(ctx); err == nil {
+		if st, serr := tsapi.GetStatus(ctx, env.Exec, cli); serr == nil {
+			status = st
+			if st.BackendState == "Running" {
+				f.HasTailscale = true
+			}
+		}
+	}
+
+	// (A) 准备要查路由的 Tailscale 目标
+	tsTargets := c.pickTSTargets(status, f.HasTailscale)
+	if len(tsTargets) == 0 && len(f.ProxyTUNs) > 0 {
+		// 即使当前没装/没开 Tailscale，也用 100.100.100.100 预判代理 TUN 是否占着 100.64/10
+		tsTargets = []netip.Addr{netx.MagicDNS}
+	}
+	for _, tgt := range tsTargets {
+		rt, rerr := env.Platform.RouteTo(ctx, tgt)
+		f.TSTargetChecks = append(f.TSTargetChecks, RouteCheck{Target: tgt, Route: rt, Err: rerr})
+	}
+
+	// (B) 打洞外层公网端点检查（只要有 Tailscale 且开了代理 TUN，或 Status 里有候选公网端点）
+	if f.HasTailscale {
+		epTargets := pickPublicEndpoints(status)
+		if len(epTargets) == 0 && len(f.ProxyTUNs) > 0 {
+			// 在线 peer 的 Addrs 为空时，用 1.1.1.1（只查内核路由表，不发包）判断公网 UDP 是否会进 TUN
+			epTargets = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+		}
+		for _, ep := range epTargets {
+			rt, rerr := env.Platform.RouteTo(ctx, ep)
+			f.EndpointChecks = append(f.EndpointChecks, RouteCheck{Target: ep, Route: rt, Err: rerr})
+		}
+	}
+
+	// (C) MagicDNS fake-ip 检查
+	if status != nil && status.BackendState == "Running" && status.Self != nil && status.Self.DNSName != "" {
+		name := strings.TrimSuffix(status.Self.DNSName, ".")
+		f.MagicDNSName = name
+		lookup := c.lookupIP4
+		if lookup == nil {
+			lookup = defaultLookupIP4
+		}
+		if ips, err := lookup(ctx, name); err == nil {
+			f.MagicDNSAddrs = ips
+		}
+	}
+
+	// (D) 局域网网段是否被代理 TUN 劫持
+	if lanTarget, ok := pickLANProbeAddr(f.Ifaces); ok {
+		rt, rerr := env.Platform.RouteTo(ctx, lanTarget)
+		f.LANCheck = &RouteCheck{Target: lanTarget, Route: rt, Err: rerr}
+	}
+
+	return Analyze(f)
+}
+
+// Analyze 纯函数分析所有代理冲突事实。规则见 docs/RULES.md 的 proxy.* 条目。
+func Analyze(f Facts) []finding.Finding {
+	if f.IfacesErr != nil {
+		return []finding.Finding{
+			finding.New("proxy.iface_error", finding.Warn, "读取网卡失败，跳过代理冲突检测").
+				WithEvidence("error", f.IfacesErr.Error()),
+		}
+	}
+
+	// 先检查是否全部 RouteTo 都是未实现/不支持
+	if len(f.TSTargetChecks) > 0 {
+		allNotImpl := true
+		for _, chk := range f.TSTargetChecks {
+			if !platform.IsNotImplemented(chk.Err) && !errors.Is(chk.Err, platform.ErrUnsupported) {
+				allNotImpl = false
+				break
+			}
+		}
+		if allNotImpl {
+			return []finding.Finding{
+				finding.New("proxy.route_unsupported", finding.Skip, "代理冲突检测需要系统路由查询支持（当前平台尚未实现）"),
+			}
+		}
+	}
+
+	var out []finding.Finding
+	proxyNames := make(map[string]bool, len(f.ProxyTUNs))
+	for _, pt := range f.ProxyTUNs {
+		proxyNames[pt.Iface.Name] = true
+	}
+
+	// 汇总额外从 RouteTo 发现的未知隧道网卡
+	isProxyIface := func(rt platform.Route) (string, bool) {
+		if proxyNames[rt.Iface] {
+			if it, ok := platform.FindInterface(f.Ifaces, rt.Iface); ok {
+				return it.Label(), true
+			}
+			return rt.Iface, true
+		}
+		if rt.Gateway.IsValid() && netx.Classify(rt.Gateway) == netx.ClassFakeIP {
+			return rt.Iface, true
+		}
+		if it, ok := platform.FindInterface(f.Ifaces, rt.Iface); ok {
+			if it.Kind == platform.KindTunnel && !platform.IsTailscale(it) {
+				return it.Label(), true
+			}
+		}
+		return "", false
+	}
+
+	// 1. 代理 TUN 检测结果
+	if len(f.ProxyTUNs) > 0 {
+		var desc []string
+		for _, pt := range f.ProxyTUNs {
+			desc = append(desc, fmt.Sprintf("%s（%s）", pt.Iface.Label(), pt.Reason))
+		}
+		out = append(out, finding.New("proxy.tun_detected", finding.Info,
+			fmt.Sprintf("检测到开启了代理 TUN 网卡：%s", strings.Join(func() []string {
+				names := make([]string, len(f.ProxyTUNs))
+				for i, p := range f.ProxyTUNs {
+					names[i] = p.Iface.Label()
+				}
+				return names
+			}(), "、"))).
+			WithDetail("识别依据：%s。", strings.Join(desc, "；")).
+			WithEvidence("proxy_tun", strings.Join(desc, "; ")))
+	}
+
+	// 2. 未运行 Tailscale 且未指定目标的情况
+	if !f.HasTailscale && len(f.UserTargets) == 0 {
+		if len(f.ProxyTUNs) == 0 {
+			out = append(out, finding.New("proxy.no_tun", finding.OK, "没有检测到开启 TUN 模式的代理软件，不会抢占组网路由"))
+		}
+		hijacked := false
+		for _, chk := range f.TSTargetChecks {
+			if chk.Err == nil {
+				if pLabel, yes := isProxyIface(chk.Route); yes {
+					hijacked = true
+					fnd := finding.New("proxy.tailscale_absent", finding.Skip,
+						fmt.Sprintf("本机当前未运行 Tailscale，但代理 TUN（%s）正在接管 100.64.0.0/10 网段", pLabel)).
+						WithDetail("现在虽然没开 Tailscale，但一旦打开，代理的规则（匹配 %s）可能会抢走 Tailscale 流量。提前把排除网段加上可以一步到位避坑。", nonZeroPrefix(chk.Route.Dst)).
+						WithFix(mihomoRouteExcludeFix()...).
+						WithEvidence("matched_route", chk.Route.Raw)
+					out = append(out, fnd)
+					break
+				}
+			}
+		}
+		if !hijacked {
+			out = append(out, finding.New("proxy.tailscale_absent", finding.Skip, "没有检测到正在运行的 Tailscale，跳过组网路由冲突检查"))
+		}
+		return out
+	}
+
+	// 3. Tailscale 虚拟网路由检查
+	if len(f.ProxyTUNs) == 0 {
+		// 检查是否意外有某条 RouteTo 走到了没被事前识别的非 Tailscale 隧道
+		anyUnknownTUN := false
+		for _, chk := range f.TSTargetChecks {
+			if chk.Err == nil {
+				if _, yes := isProxyIface(chk.Route); yes {
+					anyUnknownTUN = true
+					break
+				}
+			}
+		}
+		if !anyUnknownTUN {
+			out = append(out, finding.New("proxy.no_tun", finding.OK, "没有检测到代理 TUN 模式，不存在代理抢占组网流量的问题"))
+		}
+	}
+
+	var hijackedRoutes []RouteCheck
+	var okRoutes []RouteCheck
+	for _, chk := range f.TSTargetChecks {
+		if chk.Err != nil {
+			continue
+		}
+		if _, yes := isProxyIface(chk.Route); yes {
+			hijackedRoutes = append(hijackedRoutes, chk)
+			continue
+		}
+		if it, ok := platform.FindInterface(f.Ifaces, chk.Route.Iface); ok && platform.IsTailscale(it) {
+			okRoutes = append(okRoutes, chk)
+			continue
+		}
+		// 本机明明有 Tailscale 网卡，但发往 Tailscale IP 的包却去了物理网卡（例如 en0 / WLAN）
+		if len(f.TailscaleIfs) > 0 {
+			hijackedRoutes = append(hijackedRoutes, chk)
+		}
+	}
+
+	if len(hijackedRoutes) > 0 {
+		first := hijackedRoutes[0]
+		outLabel := first.Route.Iface
+		if it, ok := platform.FindInterface(f.Ifaces, first.Route.Iface); ok {
+			outLabel = it.Label()
+		}
+		detail := fmt.Sprintf("发往 Tailscale 地址 %s 的数据包，实际走了 %s（命中路由 %s），而不是 Tailscale 网卡。代理节点在公网上，根本找不到你的私人组网设备，所以会直接连不上或一直转圈超时。",
+			first.Target, outLabel, nonZeroPrefix(first.Route.Dst))
+		fnd := finding.New("proxy.ts_route_hijacked", finding.Fail,
+			fmt.Sprintf("代理软件（%s）抢走了 Tailscale 的组网流量", outLabel)).
+			WithDetail("%s", detail).
+			WithFix(mihomoRouteExcludeFix()...)
+		for _, h := range hijackedRoutes {
+			fnd = fnd.WithEvidence("hijacked."+h.Target.String(), fmt.Sprintf("iface=%s dst=%s", h.Route.Iface, nonZeroPrefix(h.Route.Dst)))
+		}
+		out = append(out, fnd)
+	} else if len(okRoutes) > 0 {
+		fnd := finding.New("proxy.ts_route_ok", finding.OK, "Tailscale 虚拟网流量（100.64.0.0/10）正常走 Tailscale 网卡，没有被代理抢走")
+		for _, okc := range okRoutes {
+			fnd = fnd.WithEvidence("ts_route."+okc.Target.String(), okc.Route.Iface)
+		}
+		out = append(out, fnd)
+	}
+
+	// 4. 外层打洞公网端点是否走代理 TUN
+	var epHijacked []RouteCheck
+	for _, chk := range f.EndpointChecks {
+		if chk.Err != nil {
+			continue
+		}
+		if _, yes := isProxyIface(chk.Route); yes {
+			epHijacked = append(epHijacked, chk)
+		}
+	}
+	if len(epHijacked) > 0 {
+		first := epHijacked[0]
+		pLabel := first.Route.Iface
+		if it, ok := platform.FindInterface(f.Ifaces, first.Route.Iface); ok {
+			pLabel = it.Label()
+		}
+		fnd := finding.New("proxy.endpoint_via_tun", finding.Warn,
+			fmt.Sprintf("Tailscale 打洞用的外层公网流量仍会经过代理 TUN（%s）", pLabel)).
+			WithDetail("就算已经排除了 100.64.0.0/10 虚拟网段，Tailscale 底层尝试 P2P 直连时发的加密 UDP 包目的地是对方公网 IP，目前仍会被 %s 接管并经代理转手，容易打洞失败退化走香港/东京中继。", pLabel).
+			WithFix(endpointViaTUNFix()...)
+		for _, e := range epHijacked {
+			fnd = fnd.WithEvidence("endpoint_route."+e.Target.String(), fmt.Sprintf("iface=%s dst=%s", e.Route.Iface, nonZeroPrefix(e.Route.Dst)))
+		}
+		out = append(out, fnd)
+	}
+
+	// 5. MagicDNS fake-ip 检查
+	for _, a := range f.MagicDNSAddrs {
+		if netx.Classify(a) == netx.ClassFakeIP {
+			out = append(out, finding.New("proxy.magicdns_fakeip", finding.Warn,
+				"Tailscale 设备域名被代理 fake-ip 劫持了").
+				WithDetail("查询本机 MagicDNS 域名 %s 时返回了代理软件的假地址 %s（198.18.0.0/15）。用设备名远程连接时会连到错误地址。", f.MagicDNSName, a).
+				WithFix(magicDNSFakeIPFix()...).
+				WithEvidence("magicdns_query", f.MagicDNSName).
+				WithEvidence("resolved_ip", a.String()))
+			break
+		}
+	}
+
+	// 6. 局域网网段被代理接管检查
+	if f.LANCheck != nil && f.LANCheck.Err == nil {
+		if pLabel, yes := isProxyIface(f.LANCheck.Route); yes {
+			out = append(out, finding.New("proxy.lan_captured", finding.Warn,
+				fmt.Sprintf("宿舍局域网流量也被代理软件（%s）接管了", pLabel)).
+				WithDetail("访问同网段设备（测试地址 %s）没有直接走校园网卡，而是进了代理 TUN，可能导致宿舍内设备互访失败。", f.LANCheck.Target).
+				WithFix("在 Clash Verge / Mihomo / sing-box 的代理设置里打开「绕过局域网（Bypass LAN）」开关。").
+				WithEvidence("lan_probe", fmt.Sprintf("%s -> %s", f.LANCheck.Target, f.LANCheck.Route.Iface)))
+		}
+	}
+
+	return out
+}
+
+func (c *Check) pickTSTargets(status *tsapi.Status, hasTS bool) []netip.Addr {
+	if len(c.cfg.Targets) > 0 {
+		out := make([]netip.Addr, 0, len(c.cfg.Targets))
+		for _, a := range c.cfg.Targets {
+			if a.IsValid() {
+				out = append(out, a.Unmap())
+			}
+		}
+		return out
+	}
+	var out []netip.Addr
+	seen := make(map[netip.Addr]bool)
+	add := func(a netip.Addr) {
+		a = a.Unmap()
+		if a.IsValid() && !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	if status != nil {
+		count := 0
+		for _, p := range status.Peers() {
+			if !p.Online {
+				continue
+			}
+			for _, ip := range p.IPs() {
+				if ip.Is4() {
+					add(ip)
+					break
+				}
+			}
+			count++
+			if count >= 3 {
+				break
+			}
+		}
+	}
+	if hasTS || len(out) > 0 {
+		add(netx.MagicDNS)
+	}
+	return out
+}
+
+func pickPublicEndpoints(status *tsapi.Status) []netip.Addr {
+	if status == nil {
+		return nil
+	}
+	var out []netip.Addr
+	seen := make(map[netip.Addr]bool)
+	tryAdd := func(ep string) {
+		if ep == "" {
+			return
+		}
+		if ap, err := netip.ParseAddrPort(ep); err == nil {
+			a := ap.Addr().Unmap()
+			if a.Is4() && netx.Classify(a) == netx.ClassPublic && !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	for _, p := range status.Peers() {
+		if !p.Online {
+			continue
+		}
+		tryAdd(p.CurAddr)
+		for _, a := range p.Addrs {
+			tryAdd(a)
+			if len(out) >= 2 {
+				return out
+			}
+		}
+		if len(out) >= 2 {
+			return out
+		}
+	}
+	return out
+}
+
+func pickLANProbeAddr(ifaces []platform.Interface) (netip.Addr, bool) {
+	for _, it := range ifaces {
+		if !it.Up || !it.Kind.Physical() {
+			continue
+		}
+		for _, p := range it.Addrs {
+			a := p.Addr().Unmap()
+			if !a.Is4() || netx.Classify(a) == netx.ClassLinkLocal || p.Bits() >= 31 {
+				continue
+			}
+			b := a.As4()
+			// 取同网段最后一个字节相邻的 IP 作为探路地址（只查路由表，不发任何包）
+			if b[3] == 2 || b[3] == 3 {
+				b[3] = 4
+			} else if b[3] < 250 {
+				b[3]++
+			} else {
+				b[3]--
+			}
+			cand := netip.AddrFrom4(b)
+			if p.Contains(cand) && cand != a {
+				return cand, true
+			}
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func detectProxyTUNs(ifaces []platform.Interface, table4 []platform.Route) []ProxyTUN {
+	splitCount := make(map[string]int)
+	fakeGWCount := make(map[string]int)
+	for _, r := range table4 {
+		if r.Iface == "" {
+			continue
+		}
+		if r.Gateway.IsValid() && netx.Classify(r.Gateway) == netx.ClassFakeIP {
+			fakeGWCount[r.Iface]++
+		}
+		if r.Dst.IsValid() && splitRoutePrefixes[r.Dst.Masked()] {
+			splitCount[r.Iface]++
+		}
+	}
+
+	var out []ProxyTUN
+	for _, it := range ifaces {
+		if !it.Up || platform.IsTailscale(it) {
+			continue
+		}
+		if it.Kind != platform.KindTunnel && !platform.IsFakeIPTUN(it) {
+			continue
+		}
+		var reasons []string
+		if platform.IsFakeIPTUN(it) {
+			reasons = append(reasons, "带有代理 fake-ip 网段 198.18.0.0/15")
+		}
+		ln := strings.ToLower(it.Name + " " + it.DisplayName)
+		for _, kw := range []string{"clash", "mihomo", "meta", "sing-box", "singbox", "nekoray", "v2ray", "xray"} {
+			if strings.Contains(ln, kw) {
+				reasons = append(reasons, "网卡名包含 "+kw)
+				break
+			}
+		}
+		if splitCount[it.Name] >= 2 {
+			reasons = append(reasons, fmt.Sprintf("承载了 %d 条 TUN 拆分路由", splitCount[it.Name]))
+		} else if fakeGWCount[it.Name] > 0 && len(reasons) == 0 {
+			reasons = append(reasons, "路由表下一跳指向 fake-ip")
+		}
+		if len(reasons) > 0 {
+			out = append(out, ProxyTUN{Iface: it, Reason: strings.Join(reasons, "，")})
+		}
+	}
+	return out
+}
+
+func defaultLookupIP4(ctx context.Context, host string) ([]netip.Addr, error) {
+	dctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(dctx, "ip4", host)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip); ok {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out, nil
+}
+
+func nonZeroPrefix(p netip.Prefix) string {
+	if !p.IsValid() {
+		return "默认/未知网段"
+	}
+	return p.String()
 }

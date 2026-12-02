@@ -1,0 +1,37 @@
+package proxy
+
+// mihomoRouteExcludeFix 返回 Mihomo / Clash Verge Rev 的 TUN 排除网段操作指引与配置片段。
+func mihomoRouteExcludeFix() []string {
+	return []string{
+		"Clash Verge Rev 图形界面改法：设置 → TUN 模式（点右侧齿轮）→ 在「排除路由地址 / route-exclude-address」里加上 `100.64.0.0/10` 和 `fd7a:115c:a1e0::/48`，保存并重启 TUN。",
+		`手写 Mihomo / Clash YAML 配置片段（与上方二选一）：
+tun:
+  route-exclude-address:
+    - 100.64.0.0/10
+    - fd7a:115c:a1e0::/48`,
+		`如果你用的是 sing-box，在 inbound (type: tun) 里加上：
+"route_exclude_address": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]`,
+	}
+}
+
+// magicDNSFakeIPFix 返回修复 MagicDNS 被 fake-ip 劫持的配置建议。
+func magicDNSFakeIPFix() []string {
+	return []string{
+		`在 Clash / Mihomo 的配置文件 dns.fake-ip-filter 里加入 "+.ts.net"：
+dns:
+  fake-ip-filter:
+    - "+.ts.net"`,
+		"如果用 Clash Verge Rev，也可以在「设置 → Clash 内核/覆写」里追加上述 fake-ip-filter，然后重启 TUN。",
+	}
+}
+
+// endpointViaTUNFix 返回外层打洞流量走代理 TUN 时的修复建议。
+func endpointViaTUNFix() []string {
+	return []string{
+		`Windows（Clash / Mihomo）可在规则最前面加一条进程直连：
+rules:
+  - PROCESS-NAME,tailscaled.exe,DIRECT`,
+		"macOS 说明：如果是命令行/官方独立版可尝试 `PROCESS-NAME,tailscaled,DIRECT`；若用的是 App Store 版 Tailscale，受系统沙盒限制分流不一定生效，需要极低延迟远程桌面时可暂时关掉代理的「TUN 模式」（改用系统代理即可）。",
+		"也可把局域网直连网段（如对方设备在校园网内）确认好绕过，避免同校互连也进代理。",
+	}
+}

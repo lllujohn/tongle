@@ -23,8 +23,8 @@
 | `netinfo.cgnat_conflict` | Warn | **物理网卡**拿到 `100.64.0.0/10` 地址 | 学校地址段与 Tailscale 重叠：用 MagicDNS 名字；防火墙规则要同时限定 Tailscale 网卡 | 已实现 |
 | `netinfo.ipv6_public` | OK | 物理网卡有 `2000::/3` 地址 | 双方都有 IPv6 时通常能直连 | 已实现 |
 | `netinfo.ipv6_none` | Info | 没有公网 IPv6 | 可插网线对比 | 已实现 |
-| `netinfo.ipv6_unreachable` | Warn | 有公网 IPv6 地址，但 TCP 连 `[2400:3200::1]:53`、`[2402:4e00::]:53` 都失败 | 地址是假的/被防火墙挡了，组网工具会白白尝试 IPv6 | 待实现(T03) |
-| `netinfo.multi_uplink` | Info | Wi-Fi 和有线同时连着 | 说明实际走的是哪块（以默认路由为准） | 待实现(T03) |
+| `netinfo.ipv6_unreachable` | Warn | 有公网 IPv6 地址，但 TCP 连 `[2400:3200::1]:53`、`[2402:4e00::]:53` 都失败 | 地址是假的/被防火墙挡了，组网工具会白白尝试 IPv6 | 已实现 |
+| `netinfo.multi_uplink` | Info | Wi-Fi 和有线同时连着 | 说明实际走的是哪块（以默认路由为准） | 已实现 |
 
 ## nat — NAT 与 UDP（STUN）
 
@@ -32,13 +32,13 @@
 
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
-| `nat.via_proxy` | Warn | STUN 服务器 IP 的 `RouteTo` 出口是代理 TUN，或域名解析到 `198.18.0.0/15` | **测量结果无效**（测到的是代理出口），不再给 NAT 结论；建议关掉 TUN 再测一次，或看"代理冲突" | 待实现(T04) |
-| `nat.dns_failed` | Warn | 所有 STUN 域名都解析失败 | 检查 DNS / 是否已完成校园网认证 | 待实现(T04) |
-| `nat.udp_blocked` | Fail | 能解析但所有服务器都没回应 | UDP 被挡：组网工具只能走中继（TCP/HTTPS），延迟高；属于学校策略，tongle 不提供绕过方法 | 待实现(T04) |
-| `nat.no_nat` | OK | 映射地址 == 本机网卡地址 | 你有公网 IPv4，非常好连 | 待实现(T04) |
-| `nat.easy` | OK | ≥2 个服务器返回的映射**IP 和端口都相同** | 好打洞：和大多数设备都能直连 | 待实现(T04) |
-| `nat.hard` | Warn | 映射端口（或 IP）随服务器变化 | 难打洞（对称型 NAT）：和另一台同样难打洞的设备之间大概率走中继；有 IPv6 时问题不大 | 待实现(T04) |
-| `nat.single_server` | Info | 只有 1 个服务器回应 | UDP 是通的，但无法判断好不好打洞 | 待实现(T04) |
+| `nat.via_proxy` | Warn | STUN 服务器 IP 的 `RouteTo` 出口是代理 TUN，或域名解析到 `198.18.0.0/15` | **测量结果无效**（测到的是代理出口），不再给 NAT 结论；建议关掉 TUN 再测一次，或看"代理冲突" | 已实现 |
+| `nat.dns_failed` | Warn | 所有 STUN 域名都解析失败 | 检查 DNS / 是否已完成校园网认证 | 已实现 |
+| `nat.udp_blocked` | Fail | 能解析但所有服务器都没回应 | UDP 被挡：组网工具只能走中继（TCP/HTTPS），延迟高；属于学校策略，tongle 不提供绕过方法 | 已实现 |
+| `nat.no_nat` | OK | 映射地址 == 本机网卡地址 | 你有公网 IPv4，非常好连 | 已实现 |
+| `nat.easy` | OK | ≥2 个服务器返回的映射**IP 和端口都相同** | 好打洞：和大多数设备都能直连 | 已实现 |
+| `nat.hard` | Warn | 映射端口（或 IP）随服务器变化 | 难打洞（对称型 NAT）：和另一台同样难打洞的设备之间大概率走中继；有 IPv6 时问题不大 | 已实现 |
+| `nat.single_server` | Info | 只有 1 个服务器回应 | UDP 是通的，但无法判断好不好打洞 | 已实现 |
 
 ## peer — 设备隔离（`tongle peer <IP>`）
 
@@ -46,18 +46,18 @@
 
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
-| `peer.target_invalid` | Fail | 目标是本机、回环、组播、广播地址 | 提示输入对方设备的 IP 及查看方法 | 待实现(T05) |
-| `peer.target_is_tailscale` | Info | 目标在 `100.64/10` 且本机有 Tailscale 网卡 | 这是 Tailscale 地址，ARP 不适用，改用 `tongle tailscale`；仍做 TCP 探测 | 待实现(T05) |
-| `peer.target_is_gateway` | Info | 目标就是网关 | 提示输入的是路由器地址 | 待实现(T05) |
-| `peer.not_same_subnet` | Info | 目标不在任何物理网卡的网段内 | 跨网段（学校可能按楼/按 Wi-Fi 分了网段），ARP 判断不适用，只做 TCP | 待实现(T05) |
-| `peer.route_via_tunnel` | Warn | `RouteTo(目标)` 出口是代理 TUN | 发往对方的流量被代理软件接管了：在代理软件里开启"绕过局域网"或把校园网段加入排除列表 | 待实现(T05) |
-| `peer.proxy_arp` | **Fail** | 邻居表中目标 MAC == 网关 MAC，且目标 ≠ 网关 | **网关在代答 ARP，二层被隔离**（实测案例：`40:73:4d:1b:0:2`）。局域网直连不可能，用 Tailscale 等组网工具 | 待实现(T05) |
-| `peer.arp_incomplete` | Fail | 邻居表无条目或 incomplete | 对方不在线、不在同一网络，或 AP 隔离直接丢弃了 ARP；请确认对方开机且连的是同一个 Wi-Fi，再从对方设备反向测一次 | 待实现(T05) |
-| `peer.l2_ok` | OK | 拿到与网关不同的有效 MAC | 局域网里能找到对方 | 待实现(T05) |
-| `peer.port_open` | OK | TCP 握手成功 | 列出开放端口及对应服务（3389 远程桌面…） | 待实现(T05) |
-| `peer.port_closed` | Info | 收到 RST（connection refused） | 能到达对方，只是服务没开；说明如何在对方开启 | 待实现(T05) |
-| `peer.port_filtered` | Warn | 二层正常但所有端口超时 | 多半是对方防火墙（Windows 在"公用网络"下默认全挡）；**不建议**在校园网对所有人开放 3389，推荐 Tailscale + `rdp harden`（v0.2） | 待实现(T05) |
-| `peer.neighbor_unsupported` | Skip | 平台未实现 Neighbor | — | 待实现(T05) |
+| `peer.target_invalid` | Fail | 目标是本机、回环、组播、广播地址 | 提示输入对方设备的 IP 及查看方法 | 已实现 |
+| `peer.target_is_tailscale` | Info | 目标在 `100.64/10` 且本机有 Tailscale 网卡 | 这是 Tailscale 地址，ARP 不适用，改用 `tongle tailscale`；仍做 TCP 探测 | 已实现 |
+| `peer.target_is_gateway` | Info | 目标就是网关 | 提示输入的是路由器地址 | 已实现 |
+| `peer.not_same_subnet` | Info | 目标不在任何物理网卡的网段内 | 跨网段（学校可能按楼/按 Wi-Fi 分了网段），ARP 判断不适用，只做 TCP | 已实现 |
+| `peer.route_via_tunnel` | Warn | `RouteTo(目标)` 出口是代理 TUN | 发往对方的流量被代理软件接管了：在代理软件里开启"绕过局域网"或把校园网段加入排除列表 | 已实现 |
+| `peer.proxy_arp` | **Fail** | 邻居表中目标 MAC == 网关 MAC，且目标 ≠ 网关 | **网关在代答 ARP，二层被隔离**（实测案例：`40:73:4d:1b:0:2`）。局域网直连不可能，用 Tailscale 等组网工具 | 已实现 |
+| `peer.arp_incomplete` | Fail | 邻居表无条目或 incomplete | 对方不在线、不在同一网络，或 AP 隔离直接丢弃了 ARP；请确认对方开机且连的是同一个 Wi-Fi，再从对方设备反向测一次 | 已实现 |
+| `peer.l2_ok` | OK | 拿到与网关不同的有效 MAC | 局域网里能找到对方 | 已实现 |
+| `peer.port_open` | OK | TCP 握手成功 | 列出开放端口及对应服务（3389 远程桌面…） | 已实现 |
+| `peer.port_closed` | Info | 收到 RST（connection refused） | 能到达对方，只是服务没开；说明如何在对方开启 | 已实现 |
+| `peer.port_filtered` | Warn | 二层正常但所有端口超时 | 多半是对方防火墙（Windows 在"公用网络"下默认全挡）；**不建议**在校园网对所有人开放 3389，推荐 Tailscale + `rdp harden`（v0.2） | 已实现 |
+| `peer.neighbor_unsupported` | Skip | 平台未实现 Neighbor | — | 已实现 |
 
 ## proxy — 代理 TUN 与组网冲突
 
@@ -65,14 +65,14 @@
 
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
-| `proxy.no_tun` | OK | 没发现代理 TUN | 不存在此类冲突 | 待实现(T06) |
-| `proxy.tun_detected` | Info | 发现代理 TUN | 列出网卡名和判据 | 待实现(T06) |
-| `proxy.ts_route_ok` | OK | 所有 Tailscale 目标的 `RouteTo` 出口都是 Tailscale 网卡 | — | 待实现(T06) |
-| `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 待实现(T06) |
-| `proxy.endpoint_via_tun` | Warn | 对端公网地址（status 的 `CurAddr`/`Addrs`）或 STUN 服务器的出口是代理 TUN | **"能连但总走中继"的常见原因**：Tailscale 打洞用的 UDP 包被代理转发，NAT 行为被改写。让代理放行 tailscaled 的流量 | 待实现(T06)·需真机验证 |
-| `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 待实现(T06) |
-| `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 待实现(T06) |
-| `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 待实现(T06) |
+| `proxy.no_tun` | OK | 没发现代理 TUN | 不存在此类冲突 | 已实现 |
+| `proxy.tun_detected` | Info | 发现代理 TUN | 列出网卡名和判据 | 已实现 |
+| `proxy.ts_route_ok` | OK | 所有 Tailscale 目标的 `RouteTo` 出口都是 Tailscale 网卡 | — | 已实现 |
+| `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 已实现 |
+| `proxy.endpoint_via_tun` | Warn | 对端公网地址（status 的 `CurAddr`/`Addrs`）或 STUN 服务器的出口是代理 TUN | **"能连但总走中继"的常见原因**：Tailscale 打洞用的 UDP 包被代理转发，NAT 行为被改写。让代理放行 tailscaled 的流量 | 已实现 |
+| `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
+| `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
+| `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |
 
 **配置片段（mihomo / Clash Verge Rev，T06 需逐条真机验证后再写进代码）**：
 
@@ -104,13 +104,13 @@ rules:
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
 | `tailscale.not_installed` | Skip | 找不到 CLI | 没用 Tailscale 可忽略 | 已实现 |
-| `tailscale.cli_error` | Warn | 执行/解析失败 | 附 stderr | 待实现(T07) |
-| `tailscale.not_running` | Warn | `BackendState != "Running"` | `NeedsLogin`→去登录；`Stopped`→打开开关 | 待实现(T07) |
-| `tailscale.self` | Info | — | 本机名字、Tailscale IP、版本 | 待实现(T07) |
-| `tailscale.health` | Warn | `Health` 非空 | 原样列出 Tailscale 的健康警告 | 待实现(T07) |
-| `tailscale.no_peers` | Info | 没有其他设备 | 在另一台设备上登录同一账号 | 待实现(T07) |
-| `tailscale.peer_direct` | OK | 直连 | 每台一行：名字、系统、直连地址类别（局域网/公网/IPv6）、延迟 | 待实现(T07) |
-| `tailscale.peer_relay` | Warn | 走中继 | 显示中继节点（`hkg`→香港）；原因提示：本机 `nat.hard`/`nat.udp_blocked`/代理 TUN | 待实现(T07) |
-| `tailscale.peer_relay_lan` | Warn | 走中继，但对方的某个 `Addrs` 和本机在同一内网网段 | 明明在同一个局域网却走中继 ⇒ 高度怀疑 AP 隔离，建议 `tongle peer <对方内网IP>` | 待实现(T07) |
-| `tailscale.peer_idle` | Info | 空闲 | 加 `--ping` 获取真实状态 | 待实现(T07) |
-| `tailscale.peer_offline` | Info | 离线 | 汇总成一条，列出名字 | 待实现(T07) |
+| `tailscale.cli_error` | Warn | 执行/解析失败 | 附 stderr | 已实现 |
+| `tailscale.not_running` | Warn | `BackendState != "Running"` | `NeedsLogin`→去登录；`Stopped`→打开开关 | 已实现 |
+| `tailscale.self` | Info | — | 本机名字、Tailscale IP、版本 | 已实现 |
+| `tailscale.health` | Warn | `Health` 非空 | 原样列出 Tailscale 的健康警告 | 已实现 |
+| `tailscale.no_peers` | Info | 没有其他设备 | 在另一台设备上登录同一账号 | 已实现 |
+| `tailscale.peer_direct` | OK | 直连 | 每台一行：名字、系统、直连地址类别（局域网/公网/IPv6）、延迟 | 已实现 |
+| `tailscale.peer_relay` | Warn | 走中继 | 显示中继节点（`hkg`→香港）；原因提示：本机 `nat.hard`/`nat.udp_blocked`/代理 TUN | 已实现 |
+| `tailscale.peer_relay_lan` | Warn | 走中继，但对方的某个 `Addrs` 和本机在同一内网网段 | 明明在同一个局域网却走中继 ⇒ 高度怀疑 AP 隔离，建议 `tongle peer <对方内网IP>` | 已实现 |
+| `tailscale.peer_idle` | Info | 空闲 | 加 `--ping` 获取真实状态 | 已实现 |
+| `tailscale.peer_offline` | Info | 离线 | 汇总成一条，列出名字 | 已实现 |

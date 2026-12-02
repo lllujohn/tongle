@@ -61,12 +61,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] 离线/空闲设备做了合理归并，不会因为账号下有 10 台旧设备刷屏
-- [ ] 同网段走中继时能准确提取对方内网 IP 给出 `tongle peer <IP>` 命令建议
+- [x] `make check` 全绿
+- [x] 离线/空闲设备做了合理归并，不会因为账号下有 10 台旧设备刷屏
+- [x] 同网段走中继时能准确提取对方内网 IP 给出 `tongle peer <IP>` 命令建议
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/tsapi/ping.go`、`internal/tsapi/ping_test.go`、`internal/checks/tailscale/tailscale.go`、`internal/checks/tailscale/tailscale_test.go`、`docs/RULES.md`
+- 已知限制：对端设备处于空闲且无近期流量时，Tailscale 不会主动上报 `Addrs` 列表，需通过 `--ping` 实测真实直连/中继状态。
+- 待真机验证点：在 Mac 上运行 `tongle tailscale --ping --redact -v` 验证对在线 Windows 设备的真实 ping 输出解析。

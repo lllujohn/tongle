@@ -53,12 +53,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] 本地回环假 STUN Server 测试验证了真实的二进制报文请求与 `XOR-MAPPED-ADDRESS` 解析
-- [ ] `Analyze` 单元测试完整覆盖上述 7 个 Finding 分支（包括校园网多出口公网 IP 池导致 IP 不同、端口不同的真实场景）
+- [x] `make check` 全绿
+- [x] 本地回环假 STUN Server 测试验证了真实的二进制报文请求与 `XOR-MAPPED-ADDRESS` 解析
+- [x] `Analyze` 单元测试完整覆盖上述 7 个 Finding 分支（包括校园网多出口公网 IP 池导致 IP 不同、端口不同的真实场景）
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/checks/nat/nat.go`、`internal/checks/nat/stun.go`、`internal/checks/nat/nat_test.go`、`docs/RULES.md`
+- 已知限制：采用零第三方依赖的纯标准库 RFC 5389 实现，未改动 `go.mod`；目前仅探测 IPv4 UDP NAT（IPv6 无 NAT 概念，由 `netinfo` 探测）。
+- 待真机验证点：在关闭代理 TUN 的校园网 Wi-Fi 与有线网下实测 `tongle diagnose --redact -v`，确认 `DefaultServers` 国内 STUN 服务器均可达。

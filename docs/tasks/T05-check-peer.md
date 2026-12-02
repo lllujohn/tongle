@@ -69,13 +69,13 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿（含 Windows 交叉编译）
-- [ ] `40:73:4d:1b:0:2` 与 `40-73-4D-1B-00-02` 比对一致触发 `peer.proxy_arp`
-- [ ] 跨网段目标不会误报 Proxy ARP
-- [ ] 防火墙建议严格遵守安全原则，不诱导学生在校园网裸开 3389
+- [x] `make check` 全绿（含 Windows 交叉编译）
+- [x] `40:73:4d:1b:0:2` 与 `40-73-4D-1B-00-02` 比对一致触发 `peer.proxy_arp`
+- [x] 跨网段目标不会误报 Proxy ARP
+- [x] 防火墙建议严格遵守安全原则，不诱导学生在校园网裸开 3389
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/checks/peer/peer.go`、`internal/checks/peer/probe.go`、`internal/checks/peer/peer_test.go`、`docs/RULES.md`
+- 已知限制：若校园网把 `peer` 流量劫持进代理 TUN，因为 TUN 的本地 TCP 栈会代答 SYN 造成假阳性，已安全跳过后续 ARP 与 TCP 探测并仅报告 `peer.route_via_tunnel`。
+- 待真机验证点：在 macOS 上用 `tongle peer <同网段其他校园网设备IP>` 验证真实 `peer.proxy_arp` 命中，并在 Windows 上测试防火墙拦截。

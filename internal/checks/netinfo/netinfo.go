@@ -1,15 +1,17 @@
-// Package netinfo 检查网络基础：网卡、网关、IPv6、地址段冲突。
+// Package netinfo 检查网络基础：网卡、网关、IPv6、地址段冲突、多网卡分流。
 //
-// 这是【参考实现】：其他检查项请照这个结构写——Run 只采集，Analyze 是纯函数。
-// 负责任务：T03 在此基础上补全（网关、IPv6 连通性测试、Wi-Fi/有线区分后的文案）。
+// 负责任务：T03（在参考实现基础上补全 IPv6 连通性探测与多网卡提示）。
 package netinfo
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yuehan/tongle/internal/engine"
 	"github.com/yuehan/tongle/internal/finding"
@@ -17,11 +19,18 @@ import (
 	"github.com/yuehan/tongle/internal/platform"
 )
 
+var v6ProbeTargets = []string{
+	"[2400:3200::1]:53", // 阿里公共 DNS IPv6
+	"[2402:4e00::]:53",  // 腾讯 DNSPod IPv6
+}
+
 // Check 实现 engine.Check。
-type Check struct{}
+type Check struct {
+	probeV6 func(ctx context.Context) error
+}
 
 // New 创建检查项。
-func New() *Check { return &Check{} }
+func New() *Check { return &Check{probeV6: defaultProbeV6} }
 
 func (*Check) ID() string    { return "netinfo" }
 func (*Check) Title() string { return "网络基础" }
@@ -32,13 +41,68 @@ type Facts struct {
 	IfacesErr   error
 	Default4    platform.Route
 	Default4Err error
+
+	V6Probed    bool
+	V6Reachable bool
+	V6ProbeErr  string
 }
 
 func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	var f Facts
 	f.Ifaces, f.IfacesErr = env.Platform.Interfaces(ctx)
 	f.Default4, f.Default4Err = env.Platform.DefaultRoute(ctx, platform.IPv4)
+
+	if f.IfacesErr == nil && len(publicIPv6Addrs(activePhysical(f.Ifaces))) > 0 {
+		probe := c.probeV6
+		if probe == nil {
+			probe = defaultProbeV6
+		}
+		f.V6Probed = true
+		if err := probe(ctx); err != nil {
+			f.V6Reachable = false
+			f.V6ProbeErr = err.Error()
+		} else {
+			f.V6Reachable = true
+		}
+	}
 	return Analyze(f)
+}
+
+func defaultProbeV6(ctx context.Context) error {
+	pctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	type res struct{ err error }
+	ch := make(chan res, len(v6ProbeTargets))
+	var wg sync.WaitGroup
+	for _, target := range v6ProbeTargets {
+		wg.Add(1)
+		go func(addr string) {
+			defer wg.Done()
+			conn, err := (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext(pctx, "tcp6", addr)
+			if err == nil {
+				_ = conn.Close()
+			}
+			ch <- res{err: err}
+		}(target)
+	}
+	go func() {
+		wg.Wait()
+		close(ch)
+	}()
+
+	var lastErr error
+	for r := range ch {
+		if r.err == nil {
+			cancel()
+			return nil
+		}
+		lastErr = r.err
+	}
+	if lastErr == nil {
+		return errors.New("IPv6 探测未完成")
+	}
+	return lastErr
 }
 
 // Analyze 根据事实给出结论。规则见 docs/RULES.md 的 netinfo.* 条目。
@@ -96,12 +160,40 @@ func Analyze(f Facts) []finding.Finding {
 		return out
 	}
 	var names []string
+	var labels []string
+	hasEthernet := false
 	for _, it := range physical {
 		names = append(names, fmt.Sprintf("%s：%s", it.Label(), joinAddrs(it.Addrs, true)))
+		labels = append(labels, it.Label())
+		if it.Kind == platform.KindEthernet {
+			hasEthernet = true
+		}
 	}
 	out = append(out, finding.New("netinfo.ifaces", finding.Info,
 		fmt.Sprintf("已连接的网卡 %d 块", len(physical))).
 		WithDetail("%s", strings.Join(names, "\n")))
+
+	// 2.5 多网卡同时在线提示
+	if len(physical) >= 2 {
+		title := fmt.Sprintf("同时连着 %d 块网卡（%s）", len(physical), strings.Join(labels, "、"))
+		detail := "系统会自动挑选其中一块作为默认出口。"
+		if f.Default4Err == nil {
+			defLabel := f.Default4.Iface
+			if defIt, ok := platform.FindInterface(f.Ifaces, f.Default4.Iface); ok {
+				defLabel = defIt.Label()
+				if defIt.Kind == platform.KindWiFi && hasEthernet {
+					detail = fmt.Sprintf("当前上网默认走的是 %s，但你还插着有线网。有线网通常比校园 Wi-Fi 延迟更稳、设备隔离更少，如果需要走有线，可以在系统网络设置里把有线网卡排到 Wi-Fi 前面，或暂时关掉 Wi-Fi。", defLabel)
+				} else {
+					detail = fmt.Sprintf("当前默认出口是 %s。", defLabel)
+				}
+			} else {
+				detail = fmt.Sprintf("当前默认出口是 %s。", defLabel)
+			}
+		}
+		out = append(out, finding.New("netinfo.multi_uplink", finding.Info, title).
+			WithDetail("%s", detail).
+			WithEvidence("physical_ifaces", strings.Join(labels, ", ")))
+	}
 
 	// 3. 校园网用了 100.64/10 → 与 Tailscale 地址段重叠
 	for _, it := range physical {
@@ -118,7 +210,32 @@ func Analyze(f Facts) []finding.Finding {
 		}
 	}
 
-	// 4. 公网 IPv6
+	// 4. 公网 IPv6 与真连通性
+	v6 := publicIPv6Addrs(physical)
+	switch {
+	case len(v6) == 0:
+		out = append(out, finding.New("netinfo.ipv6_none", finding.Info, "没有公网 IPv6 地址").
+			WithDetail("不影响正常上网。只是设备之间想直连时少了一条最容易打通的路，只能靠 IPv4 打洞或走中继。").
+			WithFix("如果宿舍有网线口，可以插网线再跑一次对比：不少学校的有线网有 IPv6，Wi-Fi 没有。"))
+	case f.V6Probed && !f.V6Reachable:
+		fnd := finding.New("netinfo.ipv6_unreachable", finding.Warn, "有公网 IPv6 地址，但连不上外网 IPv6").
+			WithDetail("网卡虽然分到了公网 IPv6 地址，但实际访问外网 IPv6 不通。组网软件可能会先尝试走 IPv6，结果白等超时变慢。").
+			WithFix("检查校园网网页登录认证里是否需要勾选或开通 IPv6。",
+				"如果校园网只下发了地址但屏蔽了 IPv6 出口，可在网卡设置里关闭 IPv6 或联系学校网络中心确认。").
+			WithEvidence("ipv6", strings.Join(v6, ", "))
+		if f.V6ProbeErr != "" {
+			fnd = fnd.WithEvidence("ipv6_probe_error", f.V6ProbeErr)
+		}
+		out = append(out, fnd)
+	default:
+		out = append(out, finding.New("netinfo.ipv6_public", finding.OK, "有公网 IPv6 地址，且外网连通正常").
+			WithDetail("如果对方设备也有公网 IPv6，Tailscale 等组网工具通常能直接连上，不用绕中继，延迟更低。").
+			WithEvidence("ipv6", strings.Join(v6, ", ")))
+	}
+	return out
+}
+
+func publicIPv6Addrs(physical []platform.Interface) []string {
 	var v6 []string
 	for _, it := range physical {
 		for _, a := range it.Addrs {
@@ -127,16 +244,7 @@ func Analyze(f Facts) []finding.Finding {
 			}
 		}
 	}
-	if len(v6) > 0 {
-		out = append(out, finding.New("netinfo.ipv6_public", finding.OK, "有公网 IPv6 地址").
-			WithDetail("如果对方设备也有公网 IPv6，Tailscale 等组网工具通常能直接连上，不用绕中继，延迟更低。").
-			WithEvidence("ipv6", strings.Join(v6, ", ")))
-	} else {
-		out = append(out, finding.New("netinfo.ipv6_none", finding.Info, "没有公网 IPv6 地址").
-			WithDetail("不影响正常上网。只是设备之间想直连时少了一条最容易打通的路，只能靠 IPv4 打洞或走中继。").
-			WithFix("如果宿舍有网线口，可以插网线再跑一次对比：不少学校的有线网有 IPv6，Wi-Fi 没有。"))
-	}
-	return out
+	return v6
 }
 
 // activePhysical 返回已启用、有可用地址的物理网卡。
