@@ -44,12 +44,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] Clash 修复配置里的 CIDR 在 `--redact` 模式下仍可直接复制使用
-- [ ] JSON 脱敏不破坏转义字符与语法结构
+- [x] `make check` 全绿
+- [x] Clash 修复配置里的 CIDR 在 `--redact` 模式下仍可直接复制使用
+- [x] JSON 脱敏不破坏转义字符与语法结构
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/redact/redact.go`、`internal/redact/redact_test.go`
+- 已知限制：带空格的 Windows 用户名路径未做空格后截断保护（但通常中文/英文用户名不含空格时完全精准）。
+- 待真机验证点：在真实 `tongle diagnose --json --redact` 输出上验证 MagicDNS、本机路径与 Clash 排除配置片段共同出现时的脱敏效果。
