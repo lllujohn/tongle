@@ -81,12 +81,12 @@ Get-NetNeighbor -IPAddress '<ip>' -ErrorAction SilentlyContinue | Select-Object 
 
 ## 验收清单
 
-- [ ] `make check` 全绿（在 macOS 上跑 `go test ./internal/platform/...` 覆盖全部 Windows JSON 解析测试）
-- [ ] `GOOS=windows GOARCH=amd64 go build ./cmd/tongle` 无任何警告或错误
-- [ ] 全零 MAC `00-00-00-00-00-00` 绝不会被当成有效 MAC
+- [x] `make check` 全绿（在 macOS 上跑 `go test ./internal/platform/...` 覆盖全部 Windows JSON 解析测试）
+- [x] `GOOS=windows GOARCH=amd64 go build ./cmd/tongle` 无任何警告或错误
+- [x] 全零 MAC `00-00-00-00-00-00` 绝不会被当成有效 MAC
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/platform/platform_windows.go`、`internal/platform/parse_win.go`、`internal/platform/parse_win_test.go`、`internal/platform/testdata/windows/*.json`
+- 已知限制：在无网络或 PowerShell 被组策略禁用的机器上，路由与邻居表查询会失败或降级。
+- 待真机验证点：在中文版 Windows 11 实机运行 `tongle diagnose` 与 `tongle peer`，验证 PowerShell `Find-NetRoute` 与 `Get-NetNeighbor` 返回字段在各种网卡状态下的兼容性。

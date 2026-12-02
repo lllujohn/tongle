@@ -1,0 +1,1 @@
+[{"InterfaceIndex":12,"InterfaceAlias":"WLAN","DestinationPrefix":"0.0.0.0/0","NextHop":"10.20.0.1","RouteMetric":0,"InterfaceMetric":35},{"InterfaceIndex":8,"InterfaceAlias":"以太网","DestinationPrefix":"0.0.0.0/0","NextHop":"10.21.0.1","RouteMetric":0,"InterfaceMetric":25}]

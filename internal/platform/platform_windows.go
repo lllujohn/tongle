@@ -4,6 +4,7 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -13,10 +14,7 @@ import (
 
 // Windows 实现。负责任务：T02（见 docs/tasks/T02-platform-windows.md）。
 //
-// 铁律：中文版 Windows 的 route print / arp -a / ipconfig 输出是本地化文字（"物理地址""动态"），
-// 禁止解析。一律用 sysexec.PowerShell 调 Get-NetRoute / Find-NetRoute / Get-NetNeighbor /
-// Get-NetAdapter，Select-Object 挑字段、枚举 .ToString()，ConvertTo-Json -Compress。
-// 解析函数写在 parse_win.go（无编译条件），fixtures 放 testdata/windows/。
+// 一律用 sysexec.PowerShell 调 Get-Net* + ConvertTo-Json，禁止解析中文系统本地化命令输出。
 type windows struct{ exec sysexec.Runner }
 
 // New 返回当前系统的 Platform 实现。
@@ -25,24 +23,87 @@ func New(r sysexec.Runner) Platform { return &windows{exec: r} }
 func (w *windows) Name() string { return "windows" }
 
 func (w *windows) Interfaces(ctx context.Context) ([]Interface, error) {
-	// TODO(T02): 用 Get-NetAdapter 的 InterfaceDescription / PhysicalMediaType 修正 Kind。
-	return listInterfaces()
+	ifs, err := listInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	const script = "Get-NetAdapter -IncludeHidden | Select-Object InterfaceIndex, Name, InterfaceDescription, @{N='MediaType';E={$_.MediaType.ToString()}}, @{N='PhysicalMediaType';E={$_.PhysicalMediaType.ToString()}} | ConvertTo-Json -Compress"
+	res, rerr := sysexec.PowerShell(ctx, w.exec, script)
+	if rerr != nil || !res.OK() {
+		return ifs, nil
+	}
+	adapters, perr := parseWinAdapters(res.Stdout)
+	if perr != nil {
+		return ifs, nil
+	}
+	return mergeWinAdapters(ifs, adapters), nil
 }
 
 func (w *windows) DefaultRoute(ctx context.Context, fam Family) (Route, error) {
-	return Route{}, ErrNotImplemented // TODO(T02)
+	pfx := "0.0.0.0/0"
+	if fam == IPv6 {
+		pfx = "::/0"
+	}
+	script := fmt.Sprintf(
+		"Get-NetRoute -DestinationPrefix '%s' -ErrorAction SilentlyContinue | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
+		pfx,
+	)
+	res, err := sysexec.PowerShell(ctx, w.exec, script)
+	if err != nil {
+		return Route{}, err
+	}
+	return selectWinDefaultRoute(res.Stdout, fam)
 }
 
 func (w *windows) RouteTo(ctx context.Context, dst netip.Addr) (Route, error) {
-	return Route{}, ErrNotImplemented // TODO(T02)
+	if !dst.IsValid() {
+		return Route{}, ErrNoRoute
+	}
+	dst = dst.Unmap()
+	script := fmt.Sprintf(
+		"Find-NetRoute -RemoteIPAddress '%s' | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
+		dst.String(),
+	)
+	res, err := sysexec.PowerShell(ctx, w.exec, script)
+	if err != nil {
+		return Route{}, err
+	}
+	if !res.OK() && len(res.Stdout) == 0 {
+		return Route{}, ErrNoRoute
+	}
+	return selectWinRouteTo(res.Stdout, dst)
 }
 
 func (w *windows) RouteTable(ctx context.Context, fam Family) ([]Route, error) {
-	return nil, ErrNotImplemented // TODO(T02)
+	af := "IPv4"
+	if fam == IPv6 {
+		af = "IPv6"
+	}
+	script := fmt.Sprintf(
+		"Get-NetRoute -AddressFamily %s -ErrorAction SilentlyContinue | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
+		af,
+	)
+	res, err := sysexec.PowerShell(ctx, w.exec, script)
+	if err != nil {
+		return nil, err
+	}
+	return parseWinRoutes(res.Stdout)
 }
 
 func (w *windows) Neighbor(ctx context.Context, ip netip.Addr) (Neighbor, error) {
-	return Neighbor{}, ErrNotImplemented // TODO(T02)
+	if !ip.IsValid() {
+		return Neighbor{}, ErrNotFound
+	}
+	ip = ip.Unmap()
+	script := fmt.Sprintf(
+		"Get-NetNeighbor -IPAddress '%s' -ErrorAction SilentlyContinue | Select-Object IPAddress, LinkLayerAddress, InterfaceIndex, InterfaceAlias, @{N='State';E={$_.State.ToString()}} | ConvertTo-Json -Compress",
+		ip.String(),
+	)
+	res, err := sysexec.PowerShell(ctx, w.exec, script)
+	if err != nil {
+		return Neighbor{}, err
+	}
+	return parseWinNeighbors(res.Stdout, ip)
 }
 
 func (w *windows) TailscaleCLI(ctx context.Context) (string, error) {

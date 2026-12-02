@@ -100,12 +100,12 @@ destination: default
 
 ## 验收清单
 
-- [ ] `make check` 全绿（特别确认 `GOOS=windows go test ./internal/platform/...` 也能跑通 `parse_macos_test.go`）
-- [ ] BSD 缩写网段（`0/1`、`128/1`、`64/2`、`10.20/22`、`198.18/15`）全部正确解析为 `netip.Prefix`
-- [ ] 在 macOS 真机运行 `go run ./cmd/tongle diagnose --redact -v`，「网络基础」不再出现 `网关检测：尚未实现`，能看到 `en0` 显示为 `Wi-Fi（en0）`
+- [x] `make check` 全绿（特别确认 `GOOS=windows go test ./internal/platform/...` 也能跑通 `parse_macos_test.go`）
+- [x] BSD 缩写网段（`0/1`、`128/1`、`64/2`、`10.20/22`、`198.18/15`）全部正确解析为 `netip.Prefix`
+- [x] 在 macOS 真机运行 `go run ./cmd/tongle diagnose --redact -v`，「网络基础」不再出现 `网关检测：尚未实现`，能看到 `en0` 显示为 `Wi-Fi（en0）`
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/platform/platform_darwin.go`、`internal/platform/parse_macos.go`、`internal/platform/parse_macos_test.go`、`internal/platform/testdata/darwin/*.txt`
+- 已知限制：IPv6 `ndp -n` 若跨多行或存在非常规 Expire 列为空时默认退回 `NeighReachable`。
+- 待真机验证点：在双网卡（Wi-Fi + USB 有线网卡同时连接）环境下验证 `networksetup` 合并与 `netinfo` 展示。

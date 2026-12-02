@@ -1,0 +1,19 @@
+Hardware Port: Ethernet Adapter (en4)
+Device: en4
+Ethernet Address: b2:a0:31:00:00:04
+
+Hardware Port: USB 10/100/1000 LAN
+Device: en5
+Ethernet Address: 00:e0:4c:00:00:05
+
+Hardware Port: Thunderbolt Bridge
+Device: bridge0
+Ethernet Address: 36:db:c8:00:00:01
+
+Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: f8:4d:89:00:00:02
+
+Hardware Port: Thunderbolt 1
+Device: en1
+Ethernet Address: 36:db:c8:00:00:03

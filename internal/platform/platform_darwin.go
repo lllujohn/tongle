@@ -10,13 +10,6 @@ import (
 )
 
 // macOS 实现。负责任务：T01（见 docs/tasks/T01-platform-macos.md）。
-//
-// 实现要点（详见任务卡）：
-//   - DefaultRoute / RouteTo：route -n get default / route -n get <ip>
-//   - RouteTable：netstat -rn -f inet / -f inet6
-//   - Neighbor：arp -n <ip>（MAC 可能省略前导 0，用 netx.ParseMAC）
-//   - Interfaces：在 listInterfaces() 基础上用 networksetup -listallhardwareports 标记 Wi-Fi/有线
-//   - 解析函数写在 parse_macos.go（无编译条件），fixtures 放 testdata/darwin/
 type darwin struct{ exec sysexec.Runner }
 
 // New 返回当前系统的 Platform 实现。
@@ -25,24 +18,82 @@ func New(r sysexec.Runner) Platform { return &darwin{exec: r} }
 func (d *darwin) Name() string { return "darwin" }
 
 func (d *darwin) Interfaces(ctx context.Context) ([]Interface, error) {
-	// TODO(T01): 用 networksetup 补充 Kind/DisplayName。
-	return listInterfaces()
+	ifs, err := listInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	res, rerr := d.exec.Run(ctx, "networksetup", "-listallhardwareports")
+	if rerr != nil || !res.OK() {
+		return ifs, nil
+	}
+	return mergeMacHardwarePorts(ifs, parseHardwarePorts(res.Stdout)), nil
 }
 
 func (d *darwin) DefaultRoute(ctx context.Context, fam Family) (Route, error) {
-	return Route{}, ErrNotImplemented // TODO(T01)
+	inetFlag := "-inet"
+	if fam == IPv6 {
+		inetFlag = "-inet6"
+	}
+	res, err := d.exec.Run(ctx, "route", "-n", "get", inetFlag, "default")
+	if err != nil {
+		return Route{}, err
+	}
+	if !res.OK() && len(res.Stdout) == 0 {
+		return Route{}, ErrNoRoute
+	}
+	return parseRouteGet(append(res.Stdout, res.Stderr...), fam)
 }
 
 func (d *darwin) RouteTo(ctx context.Context, dst netip.Addr) (Route, error) {
-	return Route{}, ErrNotImplemented // TODO(T01)
+	if !dst.IsValid() {
+		return Route{}, ErrNoRoute
+	}
+	dst = dst.Unmap()
+	fam := IPv4
+	inetFlag := "-inet"
+	if dst.Is6() {
+		fam = IPv6
+		inetFlag = "-inet6"
+	}
+	res, err := d.exec.Run(ctx, "route", "-n", "get", inetFlag, dst.String())
+	if err != nil {
+		return Route{}, err
+	}
+	if !res.OK() && len(res.Stdout) == 0 {
+		return Route{}, ErrNoRoute
+	}
+	return parseRouteGet(append(res.Stdout, res.Stderr...), fam)
 }
 
 func (d *darwin) RouteTable(ctx context.Context, fam Family) ([]Route, error) {
-	return nil, ErrNotImplemented // TODO(T01)
+	flag := "inet"
+	if fam == IPv6 {
+		flag = "inet6"
+	}
+	res, err := d.exec.Run(ctx, "netstat", "-rn", "-f", flag)
+	if err != nil {
+		return nil, err
+	}
+	return parseNetstatTable(res.Stdout, fam), nil
 }
 
 func (d *darwin) Neighbor(ctx context.Context, ip netip.Addr) (Neighbor, error) {
-	return Neighbor{}, ErrNotImplemented // TODO(T01)
+	if !ip.IsValid() {
+		return Neighbor{}, ErrNotFound
+	}
+	ip = ip.Unmap()
+	if ip.Is6() {
+		res, err := d.exec.Run(ctx, "ndp", "-n", ip.String())
+		if err != nil {
+			return Neighbor{}, err
+		}
+		return parseNDP(append(res.Stdout, res.Stderr...), ip)
+	}
+	res, err := d.exec.Run(ctx, "arp", "-n", ip.String())
+	if err != nil {
+		return Neighbor{}, err
+	}
+	return parseARP(append(res.Stdout, res.Stderr...), ip)
 }
 
 func (d *darwin) TailscaleCLI(ctx context.Context) (string, error) {
