@@ -1,0 +1,54 @@
+{
+  "Version": "1.90.0-t0000000-g0000000",
+  "BackendState": "Running",
+  "MagicDNSSuffix": "tail0000.ts.net",
+  "Health": [],
+  "Self": {
+    "HostName": "yuehan-mbp",
+    "DNSName": "yuehan-mbp.tail0000.ts.net.",
+    "OS": "macOS",
+    "TailscaleIPs": ["100.101.1.2", "fd7a:115c:a1e0::1"],
+    "Online": true
+  },
+  "Peer": {
+    "nodekey:aaaa": {
+      "HostName": "DESKTOP-463I93P",
+      "DNSName": "desktop-463i93p.tail0000.ts.net.",
+      "OS": "windows",
+      "TailscaleIPs": ["100.101.1.3", "fd7a:115c:a1e0::2"],
+      "Addrs": ["10.20.5.6:41641", "114.214.0.10:41641"],
+      "CurAddr": "",
+      "Relay": "hkg",
+      "Online": true,
+      "Active": true
+    },
+    "nodekey:bbbb": {
+      "HostName": "iPad",
+      "DNSName": "ipad.tail0000.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": ["100.101.1.4"],
+      "CurAddr": "[2001:da8:1:2::9]:41641",
+      "Relay": "hkg",
+      "Online": true,
+      "Active": true
+    },
+    "nodekey:cccc": {
+      "HostName": "iPhone",
+      "DNSName": "iphone-15-pro-max.tail0000.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": ["100.101.1.5"],
+      "Relay": "tok",
+      "Online": true,
+      "Active": false
+    },
+    "nodekey:dddd": {
+      "HostName": "azure-pacific",
+      "DNSName": "azure-pacific.tail0000.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": ["100.101.1.6"],
+      "Relay": "sin",
+      "Online": false,
+      "Active": false
+    }
+  }
+}

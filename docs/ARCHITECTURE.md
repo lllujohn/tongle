@@ -1,0 +1,113 @@
+# 架构说明
+
+## 一句话
+
+`tongle` = **采集事实（platform）→ 纯函数判断（checks/*/Analyze）→ 渲染报告（report）**。
+每一层都可以单独测试，各任务通过固定接口并行开发。
+
+## 目录结构
+
+```
+tongle/
+├── cmd/tongle/main.go            入口，只调用 cli.Execute()
+├── internal/
+│   ├── cli/                      命令行：参数解析、组装检查项、输出、退出码（T10 打磨）
+│   ├── engine/        【契约】   Check 接口、并发运行、Report/JSON 格式
+│   ├── finding/       【契约】   一条结论的结构：ID/级别/标题/说明/怎么办/依据
+│   ├── netx/          【契约】   地址分类、MAC 解析等纯函数
+│   ├── sysexec/       【契约】   外部命令执行器 + Fake（测试回放）
+│   ├── platform/                 系统差异层
+│   │   ├── platform.go 【契约】  Platform 接口和数据类型
+│   │   ├── common.go             跨平台网卡列表、类型猜测、Tailscale 查找
+│   │   ├── fake.go               测试用 Fake
+│   │   ├── platform_darwin.go    macOS 实现（T01）
+│   │   ├── parse_macos.go        macOS 输出解析（T01，无编译条件）
+│   │   ├── platform_windows.go   Windows 实现（T02）
+│   │   ├── parse_win.go          Windows JSON 解析（T02，无编译条件）
+│   │   ├── platform_other.go     Linux 等：仅供开发编译
+│   │   └── testdata/{darwin,windows}/   真实命令输出（已脱敏）
+│   ├── checks/
+│   │   ├── netinfo/              网络基础（参考实现，T03 补全）
+│   │   ├── nat/                  STUN：UDP 通不通、好不好打洞（T04）
+│   │   ├── peer/                 设备隔离：ARP 代答 + TCP 探测（T05）
+│   │   ├── proxy/                代理 TUN 与 Tailscale 冲突（T06）
+│   │   └── tailscale/            直连/中继/延迟（T07）
+│   ├── report/                   文本（中文）/ JSON 渲染
+│   ├── redact/                   脱敏（基础版已实现，T08 扩展）
+│   └── version/                  版本号（-ldflags 注入）
+├── docs/
+│   ├── ARCHITECTURE.md           本文件
+│   ├── RULES.md                  诊断规则知识库（项目的核心资产）
+│   ├── STYLE.md                  文案规范
+│   ├── ROADMAP.md                路线图 + v0.2 设计
+│   └── tasks/                    任务卡 + 变更申请
+├── scripts/                      真机数据采集脚本（生成 fixtures 原料）
+├── AGENTS.md                     执行模型总规则
+└── Makefile
+```
+
+## 数据流
+
+```mermaid
+flowchart LR
+    CLI["cli：解析参数"] --> ENG["engine.Run：并发 + 超时 + 防崩溃"]
+    ENG --> C1["checks/netinfo"]
+    ENG --> C2["checks/nat"]
+    ENG --> C3["checks/peer"]
+    ENG --> C4["checks/proxy"]
+    ENG --> C5["checks/tailscale"]
+    C1 & C3 & C4 --> PLAT["platform.Platform"]
+    C5 --> EXEC["sysexec.Runner"]
+    PLAT --> EXEC
+    C2 --> NET["UDP 直接发包（STUN）"]
+    ENG --> REP["engine.Report"]
+    REP --> TXT["report.WriteText"]
+    REP --> JSON["report.WriteJSON"]
+    TXT & JSON --> RED["redact（--redact 时）"]
+    RED --> OUT["stdout"]
+```
+
+## 检查项的标准写法
+
+```go
+type Facts struct { ... }                    // Analyze 需要的全部原始事实
+
+func (c *Check) Run(ctx, env) []finding.Finding {
+    var f Facts
+    f.X, f.XErr = env.Platform.Something(ctx)  // 只采集，出错也装进 Facts
+    return Analyze(f)                          // 或 Analyze(c.cfg, f)
+}
+
+func Analyze(f Facts) []finding.Finding { ... } // 纯函数：所有判断逻辑都在这，100% 单测覆盖
+```
+
+- **错误不是异常**：采集失败要变成结论（Skip/Warn），而不是让整个程序退出。
+- `platform.ErrNotImplemented` → Skip；`ErrUnsupported` → 静默跳过或 Skip；其他错误 → Warn 并附上错误原文作为依据。
+- 检查项之间**互不调用**。需要共享的判断（例如"这块网卡是不是代理 TUN"）放到 `platform/common.go` 或 `netx`，由总工审核。
+- 如果某个检查需要外部网络（STUN、IPv6 连通性），把"发包"抽成小接口注入，测试用假实现。
+
+## 契约文件变更流程
+
+1. 在 `docs/tasks/CHANGE_REQUESTS.md` 追加：想改什么、为什么、影响哪些任务；
+2. 总工批准后由总工（或指定任务）统一修改，并同步更新所有受影响的任务卡；
+3. 改了 JSON 字段 → `engine.SchemaVersion` + 1。
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 没发现问题（可能有提醒） |
+| 1 | 至少有一个 Fail |
+| 2 | 用法错误或程序内部错误 |
+
+## 关键设计决策（附理由）
+
+| 决策 | 理由 |
+|---|---|
+| 判断"去某 IP 走哪块网卡"用 `RouteTo`（`route get` / `Find-NetRoute`），不自己读路由表 | 系统按最长前缀匹配，还有策略路由、接口作用域路由（ifscope）等细节，自己猜容易错 |
+| NAT 只分"容易打洞 / 难打洞 / UDP 不通"，不分 Full Cone 等四类 | 公网 STUN 服务器基本不支持 RFC 3489 的 CHANGE-REQUEST；Tailscale netcheck 也只看映射是否随目的地变化 |
+| STUN 测量前先检查流量是否被代理 TUN 接管 | 开着 Clash TUN 时，STUN 测到的是代理服务器的出口，结论完全错误 |
+| Tailscale 读 `status --json` 而不是文本 | 文本格式随版本变化；JSON 字段稳定 |
+| Windows 用 PowerShell + JSON | 中文系统的命令输出是本地化文字 |
+| 不用 emoji 时自动降级为 `[OK]` | 老式 conhost 显示不了 emoji |
+| 双击运行时直接体检并等待回车 | 学生最常见的用法就是下载后双击；cobra 默认会拒绝双击运行 |

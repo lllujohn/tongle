@@ -1,0 +1,13 @@
+# 编译产物
+/tongle
+/tongle.exe
+/dist/
+
+# 真机原始样本（未脱敏，禁止误提交）
+/scratch_fixtures_*/
+
+# 系统与编辑器杂项
+.DS_Store
+*.swp
+*.test
+coverage.out
