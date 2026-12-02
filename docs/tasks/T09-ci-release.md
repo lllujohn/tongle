@@ -30,7 +30,7 @@
 - 编译参数：
   - `CGO_ENABLED=0`
   - `-trimpath`（去掉编译机器本地路径，保护隐私且可复现）
-  - `-ldflags "-s -w -X github.com/yuehan/tongle/internal/version.Version=${VERSION} -X github.com/yuehan/tongle/internal/version.Commit=${COMMIT} -X github.com/yuehan/tongle/internal/version.Date=${DATE}"`
+  - `-ldflags "-s -w -X github.com/lllujohn/tongle/internal/version.Version=${VERSION} -X github.com/lllujohn/tongle/internal/version.Commit=${COMMIT} -X github.com/lllujohn/tongle/internal/version.Date=${DATE}"`
 - 产物命名清晰直白（让学生一眼知道下哪个）：
   - `tongle_<version>_macos_arm64.tar.gz`（M1/M2/M3/M4 芯片 Mac）
   - `tongle_<version>_macos_amd64.tar.gz`（Intel 芯片老款 Mac）
@@ -48,7 +48,7 @@
 ## 验收清单
 
 - [x] YAML 语法合法、缩进规范、Action 版本固定到主流大版本（`@v4`/`@v5`）
-- [x] `-ldflags` 变量路径与 `internal/version/version.go`（`github.com/yuehan/tongle/internal/version.*`）完全一致
+- [x] `-ldflags` 变量路径与 `internal/version/version.go`（`github.com/lllujohn/tongle/internal/version.*`）完全一致
 - [x] `make check` 保持全绿
 
 ## 完成记录（由执行模型填写）

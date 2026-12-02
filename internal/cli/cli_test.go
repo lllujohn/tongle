@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuehan/tongle/internal/checks/peer"
-	"github.com/yuehan/tongle/internal/checks/proxy"
-	"github.com/yuehan/tongle/internal/checks/tailscale"
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/platform"
-	"github.com/yuehan/tongle/internal/redact"
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/checks/peer"
+	"github.com/lllujohn/tongle/internal/checks/proxy"
+	"github.com/lllujohn/tongle/internal/checks/tailscale"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/redact"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 type fakeCheck struct {

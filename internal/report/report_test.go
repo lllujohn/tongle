@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
 )
 
 func sample() engine.Report {

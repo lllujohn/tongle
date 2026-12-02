@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/yuehan/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/netx"
 )
 
 var (

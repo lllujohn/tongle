@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/netx"
-	"github.com/yuehan/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/platform"
 )
 
 // DefaultPorts 是默认探测的端口：远程桌面、SSH、文件共享、VNC。

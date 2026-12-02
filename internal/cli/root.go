@@ -15,17 +15,17 @@ import (
 	"github.com/inconshreveable/mousetrap"
 	"github.com/spf13/cobra"
 
-	"github.com/yuehan/tongle/internal/checks/nat"
-	"github.com/yuehan/tongle/internal/checks/netinfo"
-	"github.com/yuehan/tongle/internal/checks/peer"
-	"github.com/yuehan/tongle/internal/checks/proxy"
-	"github.com/yuehan/tongle/internal/checks/tailscale"
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/platform"
-	"github.com/yuehan/tongle/internal/redact"
-	"github.com/yuehan/tongle/internal/report"
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/checks/nat"
+	"github.com/lllujohn/tongle/internal/checks/netinfo"
+	"github.com/lllujohn/tongle/internal/checks/peer"
+	"github.com/lllujohn/tongle/internal/checks/proxy"
+	"github.com/lllujohn/tongle/internal/checks/tailscale"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/redact"
+	"github.com/lllujohn/tongle/internal/report"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // 退出码：0 = 没有问题（可能有提醒）；1 = 发现问题；2 = 用法错误或程序内部错误。

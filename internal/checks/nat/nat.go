@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/netx"
-	"github.com/yuehan/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/platform"
 )
 
 // DefaultServers 是默认 STUN 服务器（需在国内校园网可达）。

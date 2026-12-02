@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
 )
 
 // TextOptions 控制文本输出。

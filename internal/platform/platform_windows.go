@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // Windows 实现。负责任务：T02（见 docs/tasks/T02-platform-windows.md）。

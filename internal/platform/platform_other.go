@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"runtime"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // 其他系统（主要是 Linux，方便开发者在服务器上编译和跑测试）。

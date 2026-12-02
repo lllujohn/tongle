@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // 注意：status_running.json 是按真实结构手写的样例。T07 拿到真机输出（脱敏后）应补充为 testdata/real_*.json。

@@ -6,7 +6,7 @@ import (
 	"context"
 	"net/netip"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // macOS 实现。负责任务：T01（见 docs/tasks/T01-platform-macos.md）。

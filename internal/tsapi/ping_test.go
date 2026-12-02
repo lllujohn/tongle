@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 func TestDERPRegionName(t *testing.T) {

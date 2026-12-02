@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/platform"
-	"github.com/yuehan/tongle/internal/sysexec"
-	"github.com/yuehan/tongle/internal/version"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/version"
 )
 
 // SchemaVersion 是 JSON 报告格式版本。

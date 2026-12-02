@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // Status 对应 `tailscale status --json` 的顶层结构。

@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/yuehan/tongle/internal/netx"
-	"github.com/yuehan/tongle/internal/sysexec"
+	"github.com/lllujohn/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 // listInterfaces 用 Go 标准库列出网卡（跨平台），Kind 只按名字粗略猜测。

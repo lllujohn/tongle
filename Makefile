@@ -6,9 +6,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.1
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -s -w \
-	-X github.com/yuehan/tongle/internal/version.Version=$(VERSION) \
-	-X github.com/yuehan/tongle/internal/version.Commit=$(COMMIT) \
-	-X github.com/yuehan/tongle/internal/version.Date=$(DATE)
+	-X github.com/lllujohn/tongle/internal/version.Version=$(VERSION) \
+	-X github.com/lllujohn/tongle/internal/version.Commit=$(COMMIT) \
+	-X github.com/lllujohn/tongle/internal/version.Date=$(DATE)
 
 .PHONY: all check fmt fmt-check vet test build cross clean
 

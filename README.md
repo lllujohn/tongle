@@ -65,7 +65,7 @@
 ### 从源码构建（Go 1.22+）
 
 ```bash
-git clone https://github.com/yuehan/tongle.git
+git clone https://github.com/lllujohn/tongle.git
 cd tongle
 
 # 运行代码检查 + 全套单测 + 四平台交叉编译

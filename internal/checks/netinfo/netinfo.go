@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/finding"
-	"github.com/yuehan/tongle/internal/netx"
-	"github.com/yuehan/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/platform"
 )
 
 var v6ProbeTargets = []string{

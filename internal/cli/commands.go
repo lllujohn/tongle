@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/yuehan/tongle/internal/checks/peer"
-	"github.com/yuehan/tongle/internal/checks/proxy"
-	"github.com/yuehan/tongle/internal/checks/tailscale"
-	"github.com/yuehan/tongle/internal/engine"
-	"github.com/yuehan/tongle/internal/version"
+	"github.com/lllujohn/tongle/internal/checks/peer"
+	"github.com/lllujohn/tongle/internal/checks/proxy"
+	"github.com/lllujohn/tongle/internal/checks/tailscale"
+	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/version"
 )
 
 func newDiagnoseCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {

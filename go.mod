@@ -1,4 +1,4 @@
-module github.com/yuehan/tongle
+module github.com/lllujohn/tongle
 
 go 1.22
 

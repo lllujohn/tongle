@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/yuehan/tongle/internal/cli"
+	"github.com/lllujohn/tongle/internal/cli"
 )
 
 func main() {

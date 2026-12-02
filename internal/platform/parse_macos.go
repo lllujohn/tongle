@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yuehan/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/netx"
 )
 
 // parseHardwarePorts 解析 `networksetup -listallhardwareports` 的输出，返回 设备名 -> 硬件端口名 映射。

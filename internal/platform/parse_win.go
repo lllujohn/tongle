@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/yuehan/tongle/internal/netx"
+	"github.com/lllujohn/tongle/internal/netx"
 )
 
 type psAdapter struct {
