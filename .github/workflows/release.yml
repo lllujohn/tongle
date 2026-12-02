@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify tests before release
+        run: go test -count=1 ./...
+
+      - name: Build release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          COMMIT="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LDFLAGS="-s -w -X github.com/yuehan/tongle/internal/version.Version=${VERSION} -X github.com/yuehan/tongle/internal/version.Commit=${COMMIT} -X github.com/yuehan/tongle/internal/version.Date=${DATE}"
+
+          mkdir -p release_dist
+
+          build_macos() {
+            local arch="$1"
+            local stage="stage_macos_${arch}"
+            local archive="tongle_${VERSION}_macos_${arch}.tar.gz"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/tongle" ./cmd/tongle
+            cp README.md LICENSE "$stage/"
+            tar -czf "release_dist/$archive" -C "$stage" tongle README.md LICENSE
+            rm -rf "$stage"
+          }
+
+          build_windows() {
+            local arch="$1"
+            local stage="stage_windows_${arch}"
+            local archive="tongle_${VERSION}_windows_${arch}.zip"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/tongle.exe" ./cmd/tongle
+            cp README.md LICENSE "$stage/"
+            (cd "$stage" && zip -q "../release_dist/$archive" tongle.exe README.md LICENSE)
+            rm -rf "$stage"
+          }
+
+          build_macos arm64
+          build_macos amd64
+          build_windows amd64
+          build_windows arm64
+
+          (cd release_dist && sha256sum tongle_* > checksums.txt)
+          ls -lh release_dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_dist/*
+          generate_release_notes: true
+          body: |
+            ## 下载说明（单文件零依赖，下载解压即用）
+
+            | 你的设备 | 下载文件 |
+            | :--- | :--- |
+            | Windows 笔记本/台式机（绝大多数选这个） | `tongle_${{ github.ref_name }}_windows_amd64.zip` |
+            | Windows ARM（骁龙芯片笔记本） | `tongle_${{ github.ref_name }}_windows_arm64.zip` |
+            | Mac（M1 / M2 / M3 / M4 芯片） | `tongle_${{ github.ref_name }}_macos_arm64.tar.gz` |
+            | Mac（较老的 Intel 芯片） | `tongle_${{ github.ref_name }}_macos_amd64.tar.gz` |
+
+            ### 首次运行提示
+            - **Windows**：解压后直接双击 `tongle.exe` 即可运行全身体检（跑完会自动停留等你按回车，不会闪退）。如果 SmartScreen 提示“Windows 已保护你的电脑”，点 **“更多信息 → 仍要运行”** 即可（也可用 `checksums.txt` 校验 SHA256）。
+            - **macOS**：解压后在终端运行 `./tongle diagnose --redact -v`。如果 macOS 提示“无法验证开发者 / 来自身份不明的开发者”，在解压目录运行一次：
+              ```bash
+              xattr -d com.apple.quarantine ./tongle
+              ```
+              然后再运行 `./tongle` 即可。

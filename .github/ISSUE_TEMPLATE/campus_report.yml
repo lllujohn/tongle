@@ -1,0 +1,57 @@
+name: 校园网实测反馈 / 求助报告
+description: 贴出脱敏后的 tongle 体检报告，用来求助排错或为校园网知识库贡献数据
+title: "[校园网反馈] "
+labels: ["campus-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢分享校园网实测数据或求助排错！
+        **隐私提醒**：请务必使用 `tongle diagnose --redact -v` 生成报告后再粘贴，程序会自动隐去你的 IP、MAC 和用户名路径。
+
+  - type: input
+    id: school
+    attributes:
+      label: 学校 / 地区（可匿名）
+      description: 例如“华东某高校”或具体学校名（可只写所在省市和学校类型）
+      placeholder: 例如：华东某理工高校 / 某某大学
+    validations:
+      required: true
+
+  - type: dropdown
+    id: network_type
+    attributes:
+      label: 当前接入的网络类型
+      options:
+        - 校园 Wi-Fi
+        - 宿舍有线网（插网线）
+        - 手机热点
+        - 其他
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: symptoms
+    attributes:
+      label: 你遇到了哪些情况？
+      options:
+        - label: 同宿舍/同校园网局域网直连不上（远程桌面 / 文件共享等）
+        - label: Tailscale 一直走中继（DERP），延迟很高
+        - label: 开着 Clash / sing-box 等代理的 TUN 模式后连不上组网
+        - label: 有 IPv6 地址但连不上，或没有 IPv6
+        - label: 仅仅是来提交我校校园网实测数据（没有故障）
+
+  - type: textarea
+    id: report
+    attributes:
+      label: 请粘贴 `tongle diagnose --redact -v`（或 `--json --redact`）输出
+      description: 再次确认里面没有真实公网 IP 或个人用户名；如果查了特定设备，也可以附上 `tongle peer <IP> --redact -v` 的输出。
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明（可选）
+      description: 例如：有线网和 Wi-Fi 的表现区别、或者你是怎么修好的。

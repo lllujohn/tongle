@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime"
@@ -14,6 +15,11 @@ import (
 	"github.com/inconshreveable/mousetrap"
 	"github.com/spf13/cobra"
 
+	"github.com/yuehan/tongle/internal/checks/nat"
+	"github.com/yuehan/tongle/internal/checks/netinfo"
+	"github.com/yuehan/tongle/internal/checks/peer"
+	"github.com/yuehan/tongle/internal/checks/proxy"
+	"github.com/yuehan/tongle/internal/checks/tailscale"
 	"github.com/yuehan/tongle/internal/engine"
 	"github.com/yuehan/tongle/internal/finding"
 	"github.com/yuehan/tongle/internal/platform"
@@ -34,7 +40,50 @@ type globalFlags struct {
 	redact  bool
 	verbose bool
 	ascii   bool
+	output  string
 	timeout time.Duration
+}
+
+type runtimeDeps struct {
+	stdout         io.Writer
+	stderr         io.Writer
+	newEnv         func(timeout time.Duration) *engine.Env
+	diagnoseChecks func(stunServers []string) []engine.Check
+	peerCheck      func(cfg peer.Config) engine.Check
+	proxyCheck     func(cfg proxy.Config) engine.Check
+	tsCheck        func(cfg tailscale.Config) engine.Check
+	redactBytes    func(b []byte) []byte
+}
+
+func defaultDeps() runtimeDeps {
+	host, _ := os.Hostname()
+	redactor := redact.New(host)
+	return runtimeDeps{
+		stdout: os.Stdout,
+		stderr: os.Stderr,
+		newEnv: func(timeout time.Duration) *engine.Env {
+			runner := sysexec.OS{}
+			return &engine.Env{
+				Platform:     platform.New(runner),
+				Exec:         runner,
+				CheckTimeout: timeout,
+			}
+		},
+		diagnoseChecks: func(stunServers []string) []engine.Check {
+			return []engine.Check{
+				netinfo.New(),
+				nat.New(nat.Config{Servers: stunServers}),
+				proxy.New(proxy.Config{}),
+				tailscale.New(tailscale.Config{}),
+			}
+		},
+		peerCheck:  func(cfg peer.Config) engine.Check { return peer.New(cfg) },
+		proxyCheck: func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
+		tsCheck:    func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
+		redactBytes: func(b []byte) []byte {
+			return redactor.Bytes(b)
+		},
+	}
 }
 
 // Execute 运行命令行，返回进程退出码。
@@ -43,9 +92,27 @@ func Execute() int {
 	// 我们改为：直接执行体检，结束后等待回车再关窗口。
 	cobra.MousetrapHelpText = ""
 
+	exit := execute(os.Args[1:], defaultDeps())
+	pauseIfDoubleClicked()
+	return exit
+}
+
+func execute(args []string, deps runtimeDeps) int {
 	g := &globalFlags{}
 	exit := ExitOK
+	root := newRootCmd(g, &exit, deps)
+	root.SetArgs(args)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := root.ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(deps.stderr, "错误：", err)
+		return ExitError
+	}
+	return exit
+}
+
+func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tongle",
 		Short: "通了：大学生多设备互联体检工具",
@@ -56,46 +123,39 @@ func Execute() int {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			exit = run(cmd, g, "diagnose", diagnoseChecks())
+			*exit = run(cmd, g, deps, "diagnose", deps.diagnoseChecks(nil))
 			return nil
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
+	if deps.stdout != nil {
+		root.SetOut(deps.stdout)
+	}
+	if deps.stderr != nil {
+		root.SetErr(deps.stderr)
+	}
 
 	pf := root.PersistentFlags()
 	pf.BoolVar(&g.json, "json", false, "输出 JSON（给程序或 Wiki 汇总用）")
 	pf.BoolVar(&g.redact, "redact", false, "隐藏 IP、MAC 等可识别信息，方便发到网上求助")
 	pf.BoolVarP(&g.verbose, "verbose", "v", false, "显示每条结论的判断依据")
 	pf.BoolVar(&g.ascii, "ascii", defaultASCII(), "用文字图标代替 emoji（老式 Windows 控制台）")
+	pf.StringVarP(&g.output, "output", "o", "", "同时把报告保存到指定文件")
 	pf.DurationVar(&g.timeout, "timeout", 10*time.Second, "每项检查的超时时间")
 
 	root.AddCommand(
-		newDiagnoseCmd(g, &exit),
-		newPeerCmd(g, &exit),
-		newProxyCheckCmd(g, &exit),
-		newTailscaleCmd(g, &exit),
+		newDiagnoseCmd(g, exit, deps),
+		newPeerCmd(g, exit, deps),
+		newProxyCheckCmd(g, exit, deps),
+		newTailscaleCmd(g, exit, deps),
 		newVersionCmd(),
 	)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	err := root.ExecuteContext(ctx)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "错误：", err)
-		exit = ExitError
-	}
-	pauseIfDoubleClicked()
-	return exit
+	return root
 }
 
 // run 执行一组检查并输出报告，返回退出码。
-func run(cmd *cobra.Command, g *globalFlags, name string, checks []engine.Check) int {
-	runner := sysexec.OS{}
-	env := &engine.Env{
-		Platform:     platform.New(runner),
-		Exec:         runner,
-		CheckTimeout: g.timeout,
-	}
+func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, checks []engine.Check) int {
+	env := deps.newEnv(g.timeout)
 	rep := engine.Run(cmd.Context(), env, name, checks)
 
 	var buf bytes.Buffer
@@ -106,14 +166,26 @@ func run(cmd *cobra.Command, g *globalFlags, name string, checks []engine.Check)
 		err = report.WriteText(&buf, rep, report.TextOptions{ASCII: g.ascii, Verbose: g.verbose, Redacted: g.redact})
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "输出报告失败：", err)
+		fmt.Fprintln(cmd.ErrOrStderr(), "输出报告失败：", err)
 		return ExitError
 	}
 	out := buf.Bytes()
 	if g.redact {
-		out = redact.Bytes(out)
+		if deps.redactBytes != nil {
+			out = deps.redactBytes(out)
+		} else {
+			out = redact.Bytes(out)
+		}
 	}
 	_, _ = cmd.OutOrStdout().Write(out)
+
+	if g.output != "" {
+		if werr := os.WriteFile(g.output, out, 0o600); werr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "保存报告到 %s 失败：%v\n", g.output, werr)
+			return ExitError
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "已保存报告到：%s\n", g.output)
+	}
 
 	if rep.Worst() == finding.Fail {
 		return ExitProblem
@@ -122,6 +194,9 @@ func run(cmd *cobra.Command, g *globalFlags, name string, checks []engine.Check)
 }
 
 func defaultASCII() bool {
+	if os.Getenv("NO_COLOR") != "" {
+		return true
+	}
 	// Windows Terminal 会设置 WT_SESSION，能正常显示 emoji；老的 conhost 不行。
 	return runtime.GOOS == "windows" && os.Getenv("WT_SESSION") == ""
 }

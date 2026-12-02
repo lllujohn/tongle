@@ -30,12 +30,12 @@
 
 ## 验收清单
 
-- [ ] `make check` 全绿
-- [ ] `cli_test.go` 覆盖：`version`、`--json`、`--redact`、`-o` 写文件、`peer` 非法参数提示、退出码 `0/1/2`
-- [ ] `tongle diagnose --json` 的 `stdout` 能被 `json.Unmarshal` 直接解析，无额外杂音文本
+- [x] `make check` 全绿
+- [x] `cli_test.go` 覆盖：`version`、`--json`、`--redact`、`-o` 写文件、`peer` 非法参数提示、退出码 `0/1/2`
+- [x] `tongle diagnose --json` 的 `stdout` 能被 `json.Unmarshal` 直接解析，无额外杂音文本
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`internal/cli/root.go`、`internal/cli/commands.go`、`internal/cli/cli_test.go`
+- 已知限制：`NO_COLOR` 自动降级切换为文字图标 (`--ascii`)，若需恢复 emoji 可在终端取消 `NO_COLOR` 并显式传 `--ascii=false`。
+- 待真机验证点：在 Windows 资源管理器直接双击 `tongle.exe` 时验证无闪退及 `-o` 写文件交互。

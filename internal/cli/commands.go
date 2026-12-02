@@ -2,13 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/yuehan/tongle/internal/checks/nat"
-	"github.com/yuehan/tongle/internal/checks/netinfo"
 	"github.com/yuehan/tongle/internal/checks/peer"
 	"github.com/yuehan/tongle/internal/checks/proxy"
 	"github.com/yuehan/tongle/internal/checks/tailscale"
@@ -16,28 +16,14 @@ import (
 	"github.com/yuehan/tongle/internal/version"
 )
 
-// diagnoseChecks 是“一键体检”包含的检查项：所有不需要用户提供目标的检查。
-func diagnoseChecks() []engine.Check {
-	return []engine.Check{
-		netinfo.New(),
-		nat.New(nat.Config{}),
-		proxy.New(proxy.Config{}),
-		tailscale.New(tailscale.Config{}),
-	}
-}
-
-func newDiagnoseCmd(g *globalFlags, exit *int) *cobra.Command {
+func newDiagnoseCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var stunServers []string
 	cmd := &cobra.Command{
 		Use:   "diagnose",
 		Short: "一键体检（只读）：网卡、网关、IPv6、NAT、代理冲突、Tailscale",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			checks := diagnoseChecks()
-			if len(stunServers) > 0 {
-				checks[1] = nat.New(nat.Config{Servers: stunServers})
-			}
-			*exit = run(cmd, g, "diagnose", checks)
+			*exit = run(cmd, g, deps, "diagnose", deps.diagnoseChecks(stunServers))
 			return nil
 		},
 	}
@@ -45,7 +31,7 @@ func newDiagnoseCmd(g *globalFlags, exit *int) *cobra.Command {
 	return cmd
 }
 
-func newPeerCmd(g *globalFlags, exit *int) *cobra.Command {
+func newPeerCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var ports []int
 	cmd := &cobra.Command{
 		Use:   "peer <对方IP>",
@@ -54,11 +40,11 @@ func newPeerCmd(g *globalFlags, exit *int) *cobra.Command {
   tongle peer 192.168.1.23 --ports 3389,22`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ip, err := netip.ParseAddr(args[0])
+			ip, err := parsePeerTarget(args[0])
 			if err != nil {
-				return fmt.Errorf("%q 不是有效的 IP 地址", args[0])
+				return err
 			}
-			*exit = run(cmd, g, "peer", []engine.Check{peer.New(peer.Config{Target: ip.Unmap(), Ports: ports})})
+			*exit = run(cmd, g, deps, "peer", []engine.Check{deps.peerCheck(peer.Config{Target: ip, Ports: ports})})
 			return nil
 		},
 	}
@@ -66,7 +52,25 @@ func newPeerCmd(g *globalFlags, exit *int) *cobra.Command {
 	return cmd
 }
 
-func newProxyCheckCmd(g *globalFlags, exit *int) *cobra.Command {
+func parsePeerTarget(raw string) (netip.Addr, error) {
+	s := strings.TrimSpace(raw)
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		return netip.Addr{}, fmt.Errorf("请只输入 IP 地址，不要带 http://；端口请用 --ports 指定，例如：tongle peer 10.20.3.88 --ports 3389")
+	}
+	if ip, err := netip.ParseAddr(s); err == nil {
+		return ip.Unmap(), nil
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return netip.Addr{}, fmt.Errorf("请只输入 IP 地址，端口请用 --ports 指定，例如：tongle peer %s --ports %d", ap.Addr().Unmap(), ap.Port())
+	}
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		return netip.Addr{}, fmt.Errorf("请只输入 IP 地址，端口请用 --ports 指定，例如：tongle peer %s --ports %s", h, p)
+	}
+	return netip.Addr{}, fmt.Errorf("%q 不是有效的 IP 地址；peer 命令需要输入对方的局域网 IP 地址（例如 10.x.x.x 或 192.168.x.x），而不是设备名或网址", s)
+}
+
+func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var targets []string
 	cmd := &cobra.Command{
 		Use:   "proxy-check",
@@ -81,7 +85,7 @@ func newProxyCheckCmd(g *globalFlags, exit *int) *cobra.Command {
 				}
 				ips = append(ips, ip.Unmap())
 			}
-			*exit = run(cmd, g, "proxy-check", []engine.Check{proxy.New(proxy.Config{Targets: ips})})
+			*exit = run(cmd, g, deps, "proxy-check", []engine.Check{deps.proxyCheck(proxy.Config{Targets: ips})})
 			return nil
 		},
 	}
@@ -89,7 +93,7 @@ func newProxyCheckCmd(g *globalFlags, exit *int) *cobra.Command {
 	return cmd
 }
 
-func newTailscaleCmd(g *globalFlags, exit *int) *cobra.Command {
+func newTailscaleCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var ping bool
 	cmd := &cobra.Command{
 		Use:     "tailscale",
@@ -97,7 +101,7 @@ func newTailscaleCmd(g *globalFlags, exit *int) *cobra.Command {
 		Short:   "看每台 Tailscale 设备是直连还是走中继",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			*exit = run(cmd, g, "tailscale", []engine.Check{tailscale.New(tailscale.Config{Ping: ping})})
+			*exit = run(cmd, g, deps, "tailscale", []engine.Check{deps.tsCheck(tailscale.Config{Ping: ping})})
 			return nil
 		},
 	}

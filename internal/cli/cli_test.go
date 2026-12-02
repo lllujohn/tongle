@@ -1,0 +1,152 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yuehan/tongle/internal/checks/peer"
+	"github.com/yuehan/tongle/internal/checks/proxy"
+	"github.com/yuehan/tongle/internal/checks/tailscale"
+	"github.com/yuehan/tongle/internal/engine"
+	"github.com/yuehan/tongle/internal/finding"
+	"github.com/yuehan/tongle/internal/platform"
+	"github.com/yuehan/tongle/internal/redact"
+	"github.com/yuehan/tongle/internal/sysexec"
+)
+
+type fakeCheck struct {
+	id       string
+	title    string
+	findings []finding.Finding
+}
+
+func (f fakeCheck) ID() string    { return f.id }
+func (f fakeCheck) Title() string { return f.title }
+func (f fakeCheck) Run(context.Context, *engine.Env) []finding.Finding {
+	return f.findings
+}
+
+func testDeps(stdout, stderr *bytes.Buffer, diagFindings, peerFindings []finding.Finding) runtimeDeps {
+	return runtimeDeps{
+		stdout: stdout,
+		stderr: stderr,
+		newEnv: func(timeout time.Duration) *engine.Env {
+			return &engine.Env{
+				Platform:     &platform.Fake{},
+				Exec:         sysexec.NewFake(),
+				CheckTimeout: timeout,
+			}
+		},
+		diagnoseChecks: func([]string) []engine.Check {
+			return []engine.Check{
+				fakeCheck{id: "netinfo", title: "网络基础", findings: diagFindings},
+			}
+		},
+		peerCheck: func(peer.Config) engine.Check {
+			return fakeCheck{id: "peer", title: "设备隔离检测", findings: peerFindings}
+		},
+		proxyCheck: func(proxy.Config) engine.Check {
+			return fakeCheck{id: "proxy", title: "代理冲突", findings: []finding.Finding{finding.New("proxy.no_tun", finding.OK, "正常")}}
+		},
+		tsCheck: func(tailscale.Config) engine.Check {
+			return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.not_installed", finding.Skip, "未安装")}}
+		},
+		redactBytes: redact.Bytes,
+	}
+}
+
+func TestVersionAndExitCodes(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := execute([]string{"version"}, testDeps(&out, &errBuf, nil, nil))
+	if code != ExitOK || !strings.Contains(out.String(), "tongle ") {
+		t.Fatalf("version 输出异常：code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// Warn 不算 Fail，退出码应为 ExitOK (0)
+	out.Reset()
+	errBuf.Reset()
+	warnOnly := []finding.Finding{finding.New("netinfo.warn", finding.Warn, "仅提醒").WithFix("建议")}
+	code = execute([]string{"diagnose"}, testDeps(&out, &errBuf, warnOnly, nil))
+	if code != ExitOK {
+		t.Fatalf("仅 Warn 时退出码应为 %d，得到 %d", ExitOK, code)
+	}
+
+	// 含 Fail 时退出码为 ExitProblem (1)
+	out.Reset()
+	errBuf.Reset()
+	withFail := []finding.Finding{finding.New("peer.proxy_arp", finding.Fail, "被网关拦截").WithEvidence("mac", "40:73:4d:1b:00:02")}
+	code = execute([]string{"peer", "10.20.3.88"}, testDeps(&out, &errBuf, nil, withFail))
+	if code != ExitProblem {
+		t.Fatalf("含 Fail 时退出码应为 %d，得到 %d", ExitProblem, code)
+	}
+
+	// 未知子命令返回 ExitError (2)
+	out.Reset()
+	errBuf.Reset()
+	code = execute([]string{"unknown-cmd"}, testDeps(&out, &errBuf, nil, nil))
+	if code != ExitError {
+		t.Fatalf("未知命令退出码应为 %d，得到 %d", ExitError, code)
+	}
+}
+
+func TestJSONRedactAndOutputFile(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "report.json")
+	var out, errBuf bytes.Buffer
+
+	findings := []finding.Finding{
+		finding.New("netinfo.online", finding.OK, "已联网：网关 10.20.0.1").
+			WithEvidence("mac", "40:73:4d:1b:00:02"),
+	}
+	code := execute([]string{"diagnose", "--json", "--redact", "-o", outPath}, testDeps(&out, &errBuf, findings, nil))
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, errBuf.String())
+	}
+
+	// stdout 必须是纯 JSON（保存提示不能打到 stdout）
+	var rep engine.Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("stdout 不是合法 JSON：%v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "10.20.0.1") || strings.Contains(out.String(), "40:73:4d:1b:00:02") {
+		t.Fatalf("--redact 未生效：%s", out.String())
+	}
+	if !strings.Contains(errBuf.String(), "已保存报告到："+outPath) {
+		t.Fatalf("stderr 应提示保存路径：%q", errBuf.String())
+	}
+
+	fileBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fileBytes, out.Bytes()) {
+		t.Fatal("写入文件的内容与 stdout 不一致")
+	}
+}
+
+func TestPeerFriendlyErrors(t *testing.T) {
+	cases := []struct {
+		arg  string
+		want string
+	}{
+		{"10.20.3.88:3389", "--ports 3389"},
+		{"http://10.20.3.88:3389", "--ports"},
+		{"my-pc", "局域网 IP 地址"},
+	}
+	for _, tc := range cases {
+		var out, errBuf bytes.Buffer
+		code := execute([]string{"peer", tc.arg}, testDeps(&out, &errBuf, nil, nil))
+		if code != ExitError {
+			t.Errorf("peer %q 退出码应为 ExitError(2)，得到 %d", tc.arg, code)
+		}
+		if !strings.Contains(errBuf.String(), tc.want) {
+			t.Errorf("peer %q 错误提示应包含 %q，实际：%q", tc.arg, tc.want, errBuf.String())
+		}
+	}
+}

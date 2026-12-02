@@ -47,12 +47,12 @@
 
 ## 验收清单
 
-- [ ] YAML 语法合法、缩进规范、Action 版本固定到主流大版本（`@v4`/`@v5`）
-- [ ] `-ldflags` 变量路径与 `internal/version/version.go`（`github.com/yuehan/tongle/internal/version.*`）完全一致
-- [ ] `make check` 保持全绿
+- [x] YAML 语法合法、缩进规范、Action 版本固定到主流大版本（`@v4`/`@v5`）
+- [x] `-ldflags` 变量路径与 `internal/version/version.go`（`github.com/yuehan/tongle/internal/version.*`）完全一致
+- [x] `make check` 保持全绿
 
 ## 完成记录（由执行模型填写）
 
-- 修改/新增文件：
-- 已知限制：
-- 待真机验证点：
+- 修改/新增文件：`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`.github/ISSUE_TEMPLATE/campus_report.yml`
+- 已知限制：GitHub Actions 工作流需推送到 GitHub 远程仓库并在 Actions / Tag 发布后在云端实际跑通。
+- 待真机验证点：推送 `main` 触发 `ci.yml`，打 `v0.1.0` tag 触发 `release.yml` 并验证四个发布包的 SHA256 与可运行性。
