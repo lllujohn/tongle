@@ -23,7 +23,7 @@
 | `netinfo.cgnat_conflict` | Warn | **物理网卡**拿到 `100.64.0.0/10` 地址 | 学校地址段与 Tailscale 重叠：用 MagicDNS 名字；防火墙规则要同时限定 Tailscale 网卡 | 已实现 |
 | `netinfo.ipv6_public` | OK | 物理网卡有 `2000::/3` 地址 | 双方都有 IPv6 时通常能直连 | 已实现 |
 | `netinfo.ipv6_none` | Info | 没有公网 IPv6 | 可插网线对比 | 已实现 |
-| `netinfo.ipv6_unreachable` | Warn | 有公网 IPv6 地址，但 TCP 连 `[2400:3200::1]:53`、`[2402:4e00::]:53` 都失败 | 地址是假的/被防火墙挡了，组网工具会白白尝试 IPv6 | 已实现 |
+| `netinfo.ipv6_unreachable` | Warn | 有公网 IPv6 地址，但 TCP 连 `[2400:3200::1]:443`、`[2400:3200:baba::1]:443`、`[2402:f000:1:400::2]:443` 都失败 | 地址是假的/被防火墙挡了，组网工具会白白尝试 IPv6 | 已实现 |
 | `netinfo.multi_uplink` | Info | Wi-Fi 和有线同时连着 | 说明实际走的是哪块（以默认路由为准） | 已实现 |
 
 ## nat — NAT 与 UDP（STUN）

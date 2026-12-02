@@ -61,12 +61,14 @@ var preserveExact = map[string]bool{
 	"255.255.255.0":   true,
 	"255.255.255.255": true,
 
-	"1.1.1.1":         true,
-	"100.100.100.100": true,
-	"127.0.0.1":       true,
-	"2400:3200::1":    true,
-	"2402:4e00::":     true,
-	"::1":             true,
+	"1.1.1.1":            true,
+	"100.100.100.100":    true,
+	"127.0.0.1":          true,
+	"2400:3200::1":       true,
+	"2400:3200:baba::1":  true,
+	"2402:4e00::":        true,
+	"2402:f000:1:400::2": true,
+	"::1":                true,
 }
 
 var commonIgnoreHosts = map[string]bool{

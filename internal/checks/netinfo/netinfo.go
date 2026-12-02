@@ -20,8 +20,9 @@ import (
 )
 
 var v6ProbeTargets = []string{
-	"[2400:3200::1]:53", // 阿里公共 DNS IPv6
-	"[2402:4e00::]:53",  // 腾讯 DNSPod IPv6
+	"[2400:3200::1]:443",       // 阿里公共 DNS DoH IPv6
+	"[2400:3200:baba::1]:443",  // 阿里公共 DNS DoH 备用 IPv6
+	"[2402:f000:1:400::2]:443", // 清华/教育网 IPv6
 }
 
 // Check 实现 engine.Check。
