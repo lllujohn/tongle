@@ -16,11 +16,21 @@ import (
 // Windows 实现。负责任务：T02（见 docs/tasks/T02-platform-windows.md）。
 //
 // 一律用 sysexec.PowerShell 调 Get-Net* + ConvertTo-Json，禁止解析中文系统本地化命令输出。
+type routeTableCache struct {
+	mu     sync.Mutex
+	routes []Route
+	ready  bool
+}
+
 type windows struct {
-	exec     sysexec.Runner
-	ifMu     sync.Mutex
-	ifCached []Interface
-	ifReady  bool
+	exec      sysexec.Runner
+	ifMu      sync.Mutex
+	ifCached  []Interface
+	ifReady   bool
+	rt4       routeTableCache
+	rt6       routeTableCache
+	routeToMu sync.Mutex
+	routeTo   map[netip.Addr]Route
 }
 
 // New 返回当前系统的 Platform 实现。
@@ -56,19 +66,11 @@ func (w *windows) Interfaces(ctx context.Context) ([]Interface, error) {
 }
 
 func (w *windows) DefaultRoute(ctx context.Context, fam Family) (Route, error) {
-	pfx := "0.0.0.0/0"
-	if fam == IPv6 {
-		pfx = "::/0"
-	}
-	script := fmt.Sprintf(
-		"Get-NetRoute -DestinationPrefix '%s' -ErrorAction SilentlyContinue | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
-		pfx,
-	)
-	res, err := sysexec.PowerShell(ctx, w.exec, script)
+	routes, err := w.RouteTable(ctx, fam)
 	if err != nil {
 		return Route{}, err
 	}
-	return selectWinDefaultRoute(res.Stdout, fam)
+	return selectWinDefaultRouteFrom(routes, fam)
 }
 
 func (w *windows) RouteTo(ctx context.Context, dst netip.Addr) (Route, error) {
@@ -76,6 +78,14 @@ func (w *windows) RouteTo(ctx context.Context, dst netip.Addr) (Route, error) {
 		return Route{}, ErrNoRoute
 	}
 	dst = dst.Unmap()
+
+	w.routeToMu.Lock()
+	if rt, ok := w.routeTo[dst]; ok {
+		w.routeToMu.Unlock()
+		return rt, nil
+	}
+	w.routeToMu.Unlock()
+
 	script := fmt.Sprintf(
 		"Find-NetRoute -RemoteIPAddress '%s' | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
 		dst.String(),
@@ -87,13 +97,34 @@ func (w *windows) RouteTo(ctx context.Context, dst netip.Addr) (Route, error) {
 	if !res.OK() && len(res.Stdout) == 0 {
 		return Route{}, ErrNoRoute
 	}
-	return selectWinRouteTo(res.Stdout, dst)
+	rt, perr := selectWinRouteTo(res.Stdout, dst)
+	if perr != nil {
+		return Route{}, perr
+	}
+	if ctx.Err() == nil && res.OK() {
+		w.routeToMu.Lock()
+		if w.routeTo == nil {
+			w.routeTo = make(map[netip.Addr]Route)
+		}
+		w.routeTo[dst] = rt
+		w.routeToMu.Unlock()
+	}
+	return rt, nil
 }
 
 func (w *windows) RouteTable(ctx context.Context, fam Family) ([]Route, error) {
+	cache := &w.rt4
 	af := "IPv4"
 	if fam == IPv6 {
+		cache = &w.rt6
 		af = "IPv6"
+	}
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+
+	if cache.ready {
+		return append([]Route(nil), cache.routes...), nil
 	}
 	script := fmt.Sprintf(
 		"Get-NetRoute -AddressFamily %s -ErrorAction SilentlyContinue | Select-Object InterfaceIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | ConvertTo-Json -Compress",
@@ -103,7 +134,18 @@ func (w *windows) RouteTable(ctx context.Context, fam Family) ([]Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseWinRoutes(res.Stdout)
+	if !res.OK() && len(res.Stdout) == 0 {
+		return nil, fmt.Errorf("Get-NetRoute 失败（exit=%d）：%s", res.ExitCode, string(res.Stderr))
+	}
+	routes, perr := parseWinRoutes(res.Stdout)
+	if perr != nil {
+		return nil, perr
+	}
+	if ctx.Err() == nil && res.OK() {
+		cache.routes = append([]Route(nil), routes...)
+		cache.ready = true
+	}
+	return routes, nil
 }
 
 func (w *windows) Neighbor(ctx context.Context, ip netip.Addr) (Neighbor, error) {

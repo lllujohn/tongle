@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lllujohn/tongle/internal/engine"
@@ -136,43 +137,80 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		// 即使当前没装/没开 Tailscale，也用 100.100.100.100 预判代理 TUN 是否占着 100.64/10
 		tsTargets = []netip.Addr{netx.MagicDNS}
 	}
-	for _, tgt := range tsTargets {
-		rt, rerr := env.Platform.RouteTo(ctx, tgt)
-		f.TSTargetChecks = append(f.TSTargetChecks, RouteCheck{Target: tgt, Route: rt, Err: rerr})
-	}
 
-	// (B) 打洞外层公网端点检查（跳过已直连的 peer，且全部直连时不回退查 1.1.1.1）
+	// (B) 准备打洞外层公网端点目标（跳过已直连的 peer，且全部直连时不回退查 1.1.1.1）
+	var epTargets []netip.Addr
 	if f.HasTailscale && !f.AllOnlineDirect {
-		epTargets := pickPublicEndpoints(status)
+		epTargets = pickPublicEndpoints(status)
 		if len(epTargets) == 0 && len(f.ProxyTUNs) > 0 {
 			// 在线但未直连的 peer 的 Addrs 为空时，用 1.1.1.1（只查内核路由表，不发包）判断公网路由是否走 TUN
 			epTargets = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 		}
-		for _, ep := range epTargets {
-			rt, rerr := env.Platform.RouteTo(ctx, ep)
-			f.EndpointChecks = append(f.EndpointChecks, RouteCheck{Target: ep, Route: rt, Err: rerr})
-		}
 	}
 
-	// (C) MagicDNS fake-ip 检查
+	// (C) MagicDNS fake-ip 检查目标
+	var magicDNSName string
 	if status != nil && status.BackendState == "Running" && status.Self != nil && status.Self.DNSName != "" {
-		name := strings.TrimSuffix(status.Self.DNSName, ".")
-		f.MagicDNSName = name
+		magicDNSName = strings.TrimSuffix(status.Self.DNSName, ".")
+		f.MagicDNSName = magicDNSName
+	}
+
+	// (D) 局域网网段探针目标
+	lanTarget, hasLAN := pickLANProbeAddr(f.Ifaces)
+
+	// 有界并发执行独立查询（最多 3 并发），各自写独立下标或局部变量保证结果确定且零竞态
+	f.TSTargetChecks = make([]RouteCheck, len(tsTargets))
+	f.EndpointChecks = make([]RouteCheck, len(epTargets))
+	var magicDNSAddrs []netip.Addr
+	var lanCheck *RouteCheck
+
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	runTask := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			fn()
+		}()
+	}
+
+	for i, tgt := range tsTargets {
+		i, tgt := i, tgt
+		runTask(func() {
+			rt, rerr := env.Platform.RouteTo(ctx, tgt)
+			f.TSTargetChecks[i] = RouteCheck{Target: tgt, Route: rt, Err: rerr}
+		})
+	}
+	for i, ep := range epTargets {
+		i, ep := i, ep
+		runTask(func() {
+			rt, rerr := env.Platform.RouteTo(ctx, ep)
+			f.EndpointChecks[i] = RouteCheck{Target: ep, Route: rt, Err: rerr}
+		})
+	}
+	if magicDNSName != "" {
 		lookup := c.lookupIP4
 		if lookup == nil {
 			lookup = defaultLookupIP4
 		}
-		if ips, err := lookup(ctx, name); err == nil {
-			f.MagicDNSAddrs = ips
-		}
+		runTask(func() {
+			if ips, err := lookup(ctx, magicDNSName); err == nil {
+				magicDNSAddrs = ips
+			}
+		})
 	}
-
-	// (D) 局域网网段是否被代理 TUN 劫持
-	if lanTarget, ok := pickLANProbeAddr(f.Ifaces); ok {
-		rt, rerr := env.Platform.RouteTo(ctx, lanTarget)
-		f.LANCheck = &RouteCheck{Target: lanTarget, Route: rt, Err: rerr}
+	if hasLAN {
+		runTask(func() {
+			rt, rerr := env.Platform.RouteTo(ctx, lanTarget)
+			lanCheck = &RouteCheck{Target: lanTarget, Route: rt, Err: rerr}
+		})
 	}
+	wg.Wait()
 
+	f.MagicDNSAddrs = magicDNSAddrs
+	f.LANCheck = lanCheck
 	return Analyze(f)
 }
 

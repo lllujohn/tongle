@@ -133,3 +133,75 @@ func TestRunWithPingOverride(t *testing.T) {
 		t.Fatalf("iPhone ping 超时应标注超时：%v", m["tailscale.peer_idle"])
 	}
 }
+
+func TestAnalyzeSelfStatusWording(t *testing.T) {
+	cases := []struct {
+		name      string
+		online    bool
+		health    []string
+		version   string
+		wantSub   string
+		forbidSub string
+	}{
+		{
+			name:      "offline with health warning (logged out)",
+			online:    false,
+			health:    []string{"You are logged out."},
+			version:   "1.104.7-t123",
+			wantSub:   "当前离线或未登录",
+			forbidSub: "当前运行正常",
+		},
+		{
+			name:      "offline without health warning",
+			online:    false,
+			version:   "1.104.7-t123",
+			wantSub:   "当前处于离线状态",
+			forbidSub: "当前运行正常",
+		},
+		{
+			name:      "online with health warning",
+			online:    true,
+			health:    []string{"some warning"},
+			version:   "1.104.7-t123",
+			wantSub:   "当前存在异常提示",
+			forbidSub: "当前运行正常",
+		},
+		{
+			name:    "online healthy",
+			online:  true,
+			version: "1.104.7-t123",
+			wantSub: "当前运行正常",
+		},
+		{
+			name:      "empty version offline",
+			online:    false,
+			wantSub:   "当前处于离线状态",
+			forbidSub: "当前运行正常",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &tsapi.Status{
+				Version:      tc.version,
+				BackendState: "Running",
+				Health:       tc.health,
+				Self: &tsapi.PeerStatus{
+					HostName: "win-laptop",
+					Online:   tc.online,
+				},
+			}
+			m := byID(Analyze(Facts{Status: st}))
+			self := m["tailscale.self"]
+			if len(self) != 1 {
+				t.Fatalf("期望 1 条 tailscale.self，得到 %d", len(self))
+			}
+			if !strings.Contains(self[0].Detail, tc.wantSub) {
+				t.Errorf("Detail = %q，期望包含 %q", self[0].Detail, tc.wantSub)
+			}
+			if tc.forbidSub != "" && strings.Contains(self[0].Detail, tc.forbidSub) {
+				t.Errorf("Detail = %q，不应包含 %q", self[0].Detail, tc.forbidSub)
+			}
+		})
+	}
+}

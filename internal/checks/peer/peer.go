@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lllujohn/tongle/internal/engine"
@@ -75,12 +76,21 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	target := c.cfg.Target.Unmap()
 	f := Facts{Target: target}
 
-	f.Ifaces, f.IfacesErr = env.Platform.Interfaces(ctx)
 	fam := platform.IPv4
 	if target.IsValid() && target.Is6() {
 		fam = platform.IPv6
 	}
-	f.DefaultRoute, f.DefaultErr = env.Platform.DefaultRoute(ctx, fam)
+	var initWG sync.WaitGroup
+	initWG.Add(2)
+	go func() {
+		defer initWG.Done()
+		f.Ifaces, f.IfacesErr = env.Platform.Interfaces(ctx)
+	}()
+	go func() {
+		defer initWG.Done()
+		f.DefaultRoute, f.DefaultErr = env.Platform.DefaultRoute(ctx, fam)
+	}()
+	initWG.Wait()
 
 	if f.IfacesErr != nil || isInvalidTarget(target, f.Ifaces) {
 		return Analyze(c.cfg, f)
@@ -110,16 +120,27 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	// 仅同网段且非 Tailscale 地址才做二层 ARP 隔离比对
 	if !isTS && sameSub {
 		poke(ctx, target, 250*time.Millisecond)
-		f.TargetNeigh, f.TargetNeighErr = env.Platform.Neighbor(ctx, target)
 
+		var neighWG sync.WaitGroup
+		neighWG.Add(1)
+		go func() {
+			defer neighWG.Done()
+			f.TargetNeigh, f.TargetNeighErr = env.Platform.Neighbor(ctx, target)
+		}()
 		if f.DefaultErr == nil && f.DefaultRoute.Gateway.IsValid() {
 			gw := f.DefaultRoute.Gateway.Unmap()
-			f.GatewayNeigh, f.GatewayErr = env.Platform.Neighbor(ctx, gw)
-			if f.GatewayErr != nil || !netx.IsUsableMAC(f.GatewayNeigh.MAC) {
-				poke(ctx, gw, 150*time.Millisecond)
-				f.GatewayNeigh, f.GatewayErr = env.Platform.Neighbor(ctx, gw)
-			}
+			neighWG.Add(1)
+			go func() {
+				defer neighWG.Done()
+				gwNeigh, gwErr := env.Platform.Neighbor(ctx, gw)
+				if gwErr != nil || !netx.IsUsableMAC(gwNeigh.MAC) {
+					poke(ctx, gw, 150*time.Millisecond)
+					gwNeigh, gwErr = env.Platform.Neighbor(ctx, gw)
+				}
+				f.GatewayNeigh, f.GatewayErr = gwNeigh, gwErr
+			}()
 		}
+		neighWG.Wait()
 	}
 
 	ports := c.cfg.Ports

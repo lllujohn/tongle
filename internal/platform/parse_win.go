@@ -175,6 +175,10 @@ func selectWinDefaultRoute(b []byte, fam Family) (Route, error) {
 	if err != nil {
 		return Route{}, err
 	}
+	return selectWinDefaultRouteFrom(routes, fam)
+}
+
+func selectWinDefaultRouteFrom(routes []Route, fam Family) (Route, error) {
 	var best Route
 	found := false
 	for _, r := range routes {

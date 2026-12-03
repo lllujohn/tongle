@@ -246,3 +246,28 @@ func (s *stubProber) Probe(context.Context, []Target, time.Duration) ([]Sample, 
 	s.called = true
 	return nil, nil
 }
+
+func TestAttachSampleEvidenceKeyDedup(t *testing.T) {
+	ap := netip.MustParseAddrPort("114.214.1.2:22826")
+	samples := []Sample{
+		{Target: Target{Host: "stun.chat.bilibili.com"}, Mapped: ap, RTT: 33 * time.Millisecond},
+		{Target: Target{Host: "STUN.Cloudflare.com"}, Mapped: ap, RTT: 147 * time.Millisecond},
+		{Target: Target{Host: "miwifi"}, Mapped: ap, RTT: 12 * time.Millisecond},
+		{Target: Target{IP: netip.MustParseAddr("120.92.1.1")}, Mapped: ap, RTT: 15 * time.Millisecond},
+	}
+	fnd := attachSampleEvidence(finding.New("nat.easy", finding.OK, "ok"), samples)
+	wantKeys := []string{
+		"stun.chat.bilibili.com",
+		"STUN.Cloudflare.com",
+		"stun.miwifi",
+		"stun.120.92.1.1",
+	}
+	if len(fnd.Evidence) != len(wantKeys) {
+		t.Fatalf("Evidence 数量异常：%d vs %d", len(fnd.Evidence), len(wantKeys))
+	}
+	for i, want := range wantKeys {
+		if fnd.Evidence[i].Key != want {
+			t.Errorf("Evidence[%d].Key = %q，期望 %q", i, fnd.Evidence[i].Key, want)
+		}
+	}
+}

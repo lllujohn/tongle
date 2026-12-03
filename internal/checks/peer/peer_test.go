@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/finding"
 	"github.com/lllujohn/tongle/internal/netx"
 	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
 func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
@@ -216,5 +218,30 @@ func TestLoopbackTCPProbeOpenAndClosed(t *testing.T) {
 	}
 	if res[1].State != PortClosed {
 		t.Errorf("已关闭端口 %d 应为 Closed(RST)，得到 %s", closedPort, res[1].State)
+	}
+}
+
+func TestRunParallelProxyARP(t *testing.T) {
+	target := netip.MustParseAddr("10.20.1.88")
+	gw := netip.MustParseAddr("10.20.0.1")
+	env := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces:    campusIfaces(),
+			Default4:  platform.Route{Iface: "en0", Gateway: gw},
+			RoutesTo:  map[netip.Addr]platform.Route{target: {Iface: "en0"}},
+			Neighbors: map[netip.Addr]platform.Neighbor{target: {IP: target, MAC: mustMAC("40:73:4d:1b:0:2"), State: platform.NeighReachable}, gw: {IP: gw, MAC: mustMAC("40:73:4d:1b:0:2"), State: platform.NeighReachable}},
+		},
+		Exec: sysexec.NewFake(),
+	}
+	c := &Check{
+		cfg:     Config{Target: target, Ports: []int{3389}},
+		pokeUDP: func(context.Context, netip.Addr, time.Duration) {},
+		probePorts: func(_ context.Context, _ netip.Addr, ports []int, _ time.Duration) []PortResult {
+			return []PortResult{{Port: ports[0], State: PortTimeout}}
+		},
+	}
+	got := ids(c.Run(context.Background(), env))
+	if got["peer.proxy_arp"].Severity != finding.Fail {
+		t.Fatalf("并发采集后应准确判定 peer.proxy_arp(Fail)：%+v", got)
 	}
 }

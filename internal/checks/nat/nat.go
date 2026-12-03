@@ -256,7 +256,12 @@ func attachSampleEvidence(fnd finding.Finding, samples []Sample) finding.Finding
 		if ms == 0 && s.RTT > 0 {
 			ms = 1
 		}
-		fnd = fnd.WithEvidence("stun."+s.Target.Host, fmt.Sprintf("%s (%d ms)", s.Mapped, ms))
+		host := nonEmpty(s.Target.Host, s.Target.IP.String())
+		key := host
+		if !strings.HasPrefix(strings.ToLower(host), "stun.") {
+			key = "stun." + host
+		}
+		fnd = fnd.WithEvidence(key, fmt.Sprintf("%s (%d ms)", s.Mapped, ms))
 	}
 	return fnd
 }

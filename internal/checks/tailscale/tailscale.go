@@ -162,9 +162,22 @@ func Analyze(f Facts) []finding.Finding {
 		if st.Self.HostName != "" && !strings.EqualFold(st.Self.HostName, st.Self.Name()) {
 			fnd = fnd.WithEvidence("self_host", st.Self.HostName)
 		}
+		var statusText string
+		switch {
+		case !st.Self.Online && len(st.Health) > 0:
+			statusText = "当前离线或未登录（详见下方异常提示）"
+		case !st.Self.Online:
+			statusText = "当前处于离线状态"
+		case len(st.Health) > 0:
+			statusText = "当前存在异常提示（详见下方）"
+		default:
+			statusText = "当前运行正常"
+		}
 		if ver != "" {
-			fnd = fnd.WithDetail("Tailscale 客户端版本 %s，当前运行正常。", ver).
+			fnd = fnd.WithDetail("Tailscale 客户端版本 %s，%s。", ver, statusText).
 				WithEvidence("version", st.Version)
+		} else if !st.Self.Online || len(st.Health) > 0 {
+			fnd = fnd.WithDetail("Tailscale %s。", statusText)
 		}
 		if st.Self.DNSName != "" {
 			fnd = fnd.WithEvidence("self_dns", strings.TrimSuffix(st.Self.DNSName, "."))
