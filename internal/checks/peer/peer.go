@@ -248,13 +248,13 @@ func Analyze(cfg Config, f Facts) []finding.Finding {
 		if f.DefaultErr == nil && f.DefaultRoute.Gateway.IsValid() {
 			gwIP = f.DefaultRoute.Gateway.String()
 		}
-		detail := fmt.Sprintf("虽然你和对方在同一个网段（%s），但系统问“%s 是谁”时，回答的硬件地址（MAC）居然和学校的网关路由器一模一样（都是 %s）。这叫网关 ARP 代答（Proxy ARP）：学校路由器把发给同学设备的包全部截住并按隔离策略拦截，局域网直连行不通。",
+		detail := fmt.Sprintf("虽然你和对方在同一个网段（%s），但系统问“%s 是谁”时，回答的硬件地址（MAC）居然和学校的网关路由器一模一样（都是 %s）。这叫网关 ARP 代答（Proxy ARP）：学校路由器把发给同网段其他设备的包全部截住并按隔离策略拦截，局域网直连行不通。网关会替同网段所有地址应答，因此这项检测无法确认对方是否在线；请在对方设备上核对 IP，或用 `tongle tailscale` 查看对方在线状态。",
 			localPfx.Masked(), target, f.TargetNeigh.MAC)
 		if hasOpenOrClosed {
 			detail += " 不过探测发现居然有端口能收到对方回应，说明学校路由器虽然做了 ARP 代答，但放行了部分三层转发。"
 		}
 		fnd := finding.New("peer.proxy_arp", finding.Fail,
-			"对方设备被校园网网关拦截了（ARP 代答隔离），局域网没法直连").
+			"这个网络由网关代答 ARP（设备隔离），局域网没法直连").
 			WithDetail("%s", detail).
 			WithFix("两台设备都安装 Tailscale 登录同一个账号，通过组网来互连（不依赖局域网二层直连）。",
 				"如果宿舍墙上有网线口，有线网有时不像校园 Wi-Fi 那样做隔离，可以插网线后再测一次对比。").

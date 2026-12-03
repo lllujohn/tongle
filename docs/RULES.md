@@ -69,7 +69,7 @@
 | `proxy.tun_detected` | Info | 发现代理 TUN | 列出网卡名和判据 | 已实现 |
 | `proxy.ts_route_ok` | OK | 所有 Tailscale 目标的 `RouteTo` 出口都是 Tailscale 网卡 | — | 已实现 |
 | `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 已实现 |
-| `proxy.endpoint_via_tun` | Warn | 对端公网地址（status 的 `CurAddr`/`Addrs`）或 STUN 服务器的出口是代理 TUN | **"能连但总走中继"的常见原因**：Tailscale 打洞用的 UDP 包被代理转发，NAT 行为被改写。让代理放行 tailscaled 的流量 | 已实现 |
+| `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 时为 **Warn**；默认路由正常但拆分路由把对端公网地址或公网探测导向代理 TUN（且未全部直连）时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |

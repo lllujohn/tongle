@@ -9,8 +9,11 @@ func TestString(t *testing.T) {
 	cases := map[string]string{
 		"网关 10.20.0.1":                           "网关 10.x.x.x",
 		"本机 10.20.3.4/22":                        "本机 10.x.x.x/22",
+		"校园网段 10.20.0.0/16":                      "校园网段 10.x.x.x/16",
 		"对方 192.168.1.23":                        "对方 192.168.x.x",
 		"公网 114.214.1.2:41641":                   "公网 <公网IPv4>:41641",
+		"公网汇聚路由 112.0.0.0/5":                     "公网汇聚路由 112.0.0.0/5",
+		"公网小段 114.214.1.0/24":                    "公网小段 <公网IPv4>/24",
 		"Tailscale 100.101.1.2":                  "Tailscale 100.x.x.x",
 		"MagicDNS 100.100.100.100":               "MagicDNS 100.100.100.100",
 		"fake-ip 198.18.0.1":                     "fake-ip 198.18.0.1",
@@ -27,6 +30,7 @@ func TestString(t *testing.T) {
 		"共享 /Users/Shared/data":                  "共享 /Users/Shared/data",
 		"linux /home/alice/code":                 "linux /home/<user>/code",
 		`win C:\Users\yuehan\Desktop`:            `win C:\Users\<user>\Desktop`,
+		`winspace C:\Users\John Liu\Desktop`:     `winspace C:\Users\<user>\Desktop`,
 	}
 	for in, want := range cases {
 		got := String(in)
@@ -48,7 +52,7 @@ dns:
   fake-ip-filter:
     - "+.ts.net"
     - "*.ts.net"
-route: 64.0.0.0/2 198.18.0.0/15 0.0.0.0/0 0.0.0.0/1 128.0.0.0/1`
+route: 64.0.0.0/2 198.18.0.0/15 0.0.0.0/0 0.0.0.0/1 128.0.0.0/1 10.0.0.0/8`
 	got := String(cfg)
 	if got != cfg {
 		t.Fatalf("配置片段不应被破坏：\n实际：\n%s\n期望：\n%s", got, cfg)
@@ -57,20 +61,22 @@ route: 64.0.0.0/2 198.18.0.0/15 0.0.0.0/0 0.0.0.0/1 128.0.0.0/1`
 
 func TestRedactorHostnamesAndJSONValidity(t *testing.T) {
 	payload := map[string]any{
-		"host":   "约翰的-MacBook-Pro",
-		"peer":   "desktop-463i93p.yak-bebop.ts.net.",
-		"win":    `C:\Users\yuehan\test\tongle.exe`,
-		"mac":    "40:73:4d:1b:00:02",
-		"ip":     "10.20.3.4/22",
-		"v6":     "2001:da8:1:2::3/64",
-		"keep":   "mac localhost",
-		"public": "114.214.1.2:41641",
+		"host":     "约翰的-MacBook-Pro",
+		"peer":     "desktop-463i93p.yak-bebop.ts.net.",
+		"win":      `C:\Users\John Liu\test\tongle.exe`,
+		"mac":      "40:73:4d:1b:00:02",
+		"ip":       "10.20.3.4/22",
+		"v6":       "2001:da8:1:2::3/64",
+		"keep":     "mac localhost netinfo.online ts.net /home/alice my-pc-pro",
+		"repeat":   "本机 my-pc（100.101.1.2）my-pc,my-pc",
+		"public":   "114.214.1.2:41641",
+		"shortnum": "pc1",
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New("约翰的-MacBook-Pro", "mac", "pc")
+	r := New("约翰的-MacBook-Pro", "mac", "pc", "net", "home", "work", "my-pc", "pc1")
 	redacted := r.Bytes(raw)
 
 	var decoded map[string]string
@@ -86,8 +92,14 @@ func TestRedactorHostnamesAndJSONValidity(t *testing.T) {
 	if decoded["win"] != `C:\Users\<user>\test\tongle.exe` {
 		t.Errorf("win = %q", decoded["win"])
 	}
-	if decoded["keep"] != "mac localhost" {
-		t.Errorf("短词/通用词不应被替换：%q", decoded["keep"])
+	if decoded["keep"] != "mac localhost netinfo.online ts.net /home/<user> my-pc-pro" {
+		t.Errorf("整词边界或关键字保护异常：%q", decoded["keep"])
+	}
+	if decoded["repeat"] != "本机 <主机名>（100.x.x.x）<主机名>,<主机名>" {
+		t.Errorf("相邻主机名脱敏异常：%q", decoded["repeat"])
+	}
+	if decoded["shortnum"] != "<主机名>" {
+		t.Errorf("含数字 3 字符主机名应脱敏：%q", decoded["shortnum"])
 	}
 	var decoded2 map[string]string
 	redacted2 := r.Bytes(redacted)

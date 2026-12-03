@@ -157,7 +157,11 @@ func Analyze(f Facts) []finding.Finding {
 		if len(tsIPs) > 0 {
 			selfInfo += fmt.Sprintf("（%s）", strings.Join(tsIPs, ", "))
 		}
-		fnd := finding.New("tailscale.self", finding.Info, selfInfo)
+		fnd := finding.New("tailscale.self", finding.Info, selfInfo).
+			WithEvidence("self_name", st.Self.Name())
+		if st.Self.HostName != "" && !strings.EqualFold(st.Self.HostName, st.Self.Name()) {
+			fnd = fnd.WithEvidence("self_host", st.Self.HostName)
+		}
 		if ver != "" {
 			fnd = fnd.WithDetail("Tailscale 客户端版本 %s，当前运行正常。", ver).
 				WithEvidence("version", st.Version)
@@ -186,11 +190,14 @@ func Analyze(f Facts) []finding.Finding {
 
 	localPrefixes := activePhysicalPrefixes(f.Ifaces)
 	var idlePeers []string
+	var idlePeerNames []string
 	var offlinePeers []string
+	var offlinePeerNames []string
 
 	for _, p := range peers {
 		if !p.Online {
 			offlinePeers = append(offlinePeers, formatPeerName(p))
+			offlinePeerNames = append(offlinePeerNames, p.Name())
 			continue
 		}
 
@@ -269,6 +276,7 @@ func Analyze(f Facts) []finding.Finding {
 			}
 
 		case tsapi.ConnIdle:
+			idlePeerNames = append(idlePeerNames, p.Name())
 			if pingTimedOut {
 				idlePeers = append(idlePeers, formatPeerName(p)+"（ping 超时）")
 			} else {
@@ -282,6 +290,9 @@ func Analyze(f Facts) []finding.Finding {
 		detail := fmt.Sprintf("空闲设备：%s。Tailscale 在没有通信时会显示上次记录的中继节点，不能代表真实能不能直连。", strings.Join(idlePeers, "、"))
 		fnd := finding.New("tailscale.peer_idle", finding.Info, title).
 			WithDetail("%s", detail)
+		for _, n := range idlePeerNames {
+			fnd = fnd.WithEvidence("idle_peer", n)
+		}
 		if !f.PingRequested {
 			fnd = fnd.WithFix("运行 `tongle tailscale --ping`（简写 `tongle ts --ping`）逐台实测真实连接方式和延迟。")
 		} else {
@@ -291,9 +302,13 @@ func Analyze(f Facts) []finding.Finding {
 	}
 
 	if len(offlinePeers) > 0 {
-		out = append(out, finding.New("tailscale.peer_offline", finding.Info,
+		fnd := finding.New("tailscale.peer_offline", finding.Info,
 			fmt.Sprintf("离线设备 %d 台：%s", len(offlinePeers), strings.Join(offlinePeers, "、"))).
-			WithDetail("这些设备当前没有在线运行 Tailscale。"))
+			WithDetail("这些设备当前没有在线运行 Tailscale。")
+		for _, n := range offlinePeerNames {
+			fnd = fnd.WithEvidence("offline_peer", n)
+		}
+		out = append(out, fnd)
 	}
 
 	return out

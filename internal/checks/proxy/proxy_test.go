@@ -60,7 +60,7 @@ func TestAnalyzeMacClashHijack(t *testing.T) {
 }
 
 func TestAnalyzeEndpointViaTUNAndMagicDNSFakeIP(t *testing.T) {
-	// 复现：已排除 100.64/10，但外层打洞公网地址与 MagicDNS 被代理 TUN 吃掉
+	// 复现：已排除 100.64/10，默认路由在 en0 上但拆分路由把公网 IP 送进 utun1024 → Info（降级提示）
 	ifaces := []platform.Interface{
 		{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
 		{Name: "utun1024", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/30")}},
@@ -68,6 +68,7 @@ func TestAnalyzeEndpointViaTUNAndMagicDNSFakeIP(t *testing.T) {
 	}
 	f := Facts{
 		Ifaces:       ifaces,
+		Default4:     platform.Route{Dst: pfx("0.0.0.0/0"), Iface: "en0", Gateway: addr("10.20.0.1")},
 		ProxyTUNs:    detectProxyTUNs(ifaces, nil),
 		HasTailscale: true,
 		TailscaleIfs: []platform.Interface{ifaces[2]},
@@ -84,14 +85,30 @@ func TestAnalyzeEndpointViaTUNAndMagicDNSFakeIP(t *testing.T) {
 	if got["proxy.ts_route_ok"].Severity != finding.OK {
 		t.Errorf("100.x 走 utun6 应报 ts_route_ok：%v", got)
 	}
-	if got["proxy.endpoint_via_tun"].Severity != finding.Warn {
-		t.Errorf("公网端点走 utun1024 应报 endpoint_via_tun：%v", got)
+	if got["proxy.endpoint_via_tun"].Severity != finding.Info {
+		t.Errorf("仅拆分路由命中且默认路由在 en0 时应降级为 Info：%v", got)
 	}
 	if got["proxy.magicdns_fakeip"].Severity != finding.Warn {
 		t.Errorf("MagicDNS 返回 198.18.0.55 应报 magicdns_fakeip：%v", got)
 	}
 	if !strings.Contains(strings.Join(got["proxy.magicdns_fakeip"].Fix, "\n"), "+.ts.net") {
 		t.Error("magicdns_fakeip 修复建议应包含 +.ts.net")
+	}
+
+	// 默认路由本身指向代理 TUN → 应报 Warn
+	fDefaultTUN := f
+	fDefaultTUN.Default4 = platform.Route{Dst: pfx("0.0.0.0/0"), Iface: "utun1024"}
+	gotWarn := ids(Analyze(fDefaultTUN))
+	if gotWarn["proxy.endpoint_via_tun"].Severity != finding.Warn {
+		t.Errorf("默认路由走 utun1024 时应报 Warn：%v", gotWarn)
+	}
+
+	// 默认路由在 en0 且所有在线设备都已直连 → 不误报 endpoint_via_tun
+	fAllDirect := f
+	fAllDirect.AllOnlineDirect = true
+	gotDirect := ids(Analyze(fAllDirect))
+	if _, exists := gotDirect["proxy.endpoint_via_tun"]; exists {
+		t.Errorf("全部在线设备已直连且默认路由正常时不应报 endpoint_via_tun：%v", gotDirect)
 	}
 }
 

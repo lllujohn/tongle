@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
@@ -15,7 +16,12 @@ import (
 // Windows 实现。负责任务：T02（见 docs/tasks/T02-platform-windows.md）。
 //
 // 一律用 sysexec.PowerShell 调 Get-Net* + ConvertTo-Json，禁止解析中文系统本地化命令输出。
-type windows struct{ exec sysexec.Runner }
+type windows struct {
+	exec     sysexec.Runner
+	ifMu     sync.Mutex
+	ifCached []Interface
+	ifReady  bool
+}
 
 // New 返回当前系统的 Platform 实现。
 func New(r sysexec.Runner) Platform { return &windows{exec: r} }
@@ -23,20 +29,28 @@ func New(r sysexec.Runner) Platform { return &windows{exec: r} }
 func (w *windows) Name() string { return "windows" }
 
 func (w *windows) Interfaces(ctx context.Context) ([]Interface, error) {
+	w.ifMu.Lock()
+	defer w.ifMu.Unlock()
+
+	if w.ifReady {
+		return append([]Interface(nil), w.ifCached...), nil
+	}
 	ifs, err := listInterfaces()
 	if err != nil {
 		return nil, err
 	}
 	const script = "Get-NetAdapter -IncludeHidden | Select-Object InterfaceIndex, Name, InterfaceDescription, @{N='MediaType';E={$_.MediaType.ToString()}}, @{N='PhysicalMediaType';E={$_.PhysicalMediaType.ToString()}} | ConvertTo-Json -Compress"
 	res, rerr := sysexec.PowerShell(ctx, w.exec, script)
-	if rerr != nil || !res.OK() {
-		return ifs, nil
+	if rerr == nil && res.OK() {
+		if adapters, perr := parseWinAdapters(res.Stdout); perr == nil {
+			ifs = mergeWinAdapters(ifs, adapters)
+		}
 	}
-	adapters, perr := parseWinAdapters(res.Stdout)
-	if perr != nil {
-		return ifs, nil
+	if ctx.Err() == nil {
+		w.ifCached = append([]Interface(nil), ifs...)
+		w.ifReady = true
 	}
-	return mergeWinAdapters(ifs, adapters), nil
+	return ifs, nil
 }
 
 func (w *windows) DefaultRoute(ctx context.Context, fam Family) (Route, error) {

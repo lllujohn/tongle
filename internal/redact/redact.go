@@ -26,26 +26,19 @@ var (
 	reMagicDNS1 = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.ts\.net(\.?)`)
 
 	// 用户目录路径（注意保留单/双反斜杠，避免破坏 JSON 字符串转义）。
-	reUnixUserPath = regexp.MustCompile(`(/(?:Users|home)/)([^/\s"'\\]+)`)
-	reWinUserPath  = regexp.MustCompile(`(?i)([A-Z]:)(\\{1,2})Users(\\{1,2})([^\\/\s"']+)`)
-	reWinFwdPath   = regexp.MustCompile(`(?i)([A-Z]:/Users/)([^/\s"']+)`)
+	reUnixUserPath     = regexp.MustCompile(`(/(?:Users|home)/)([^/\s"'\\]+)`)
+	reWinUserPathSlash = regexp.MustCompile(`(?i)([A-Z]:)(\\{1,2})Users(\\{1,2})([^\\/:<>"'\r\n]+)(\\{1,2})`)
+	reWinUserPath      = regexp.MustCompile(`(?i)([A-Z]:)(\\{1,2})Users(\\{1,2})([^\\/:<>\s"']+)`)
+	reWinFwdPathSlash  = regexp.MustCompile(`(?i)([A-Z]:/Users/)([^/:<>"'\r\n]+)(/)`)
+	reWinFwdPath       = regexp.MustCompile(`(?i)([A-Z]:/Users/)([^/:<>\s"']+)`)
 )
 
 // 原样保留的标准网段字面量、常见掩码、以及公共探测地址（便于用户直接复制修复配置）。
 var preserveExact = map[string]bool{
 	"0.0.0.0/0":           true,
 	"0.0.0.0/1":           true,
-	"1.0.0.0/8":           true,
-	"2.0.0.0/7":           true,
-	"4.0.0.0/6":           true,
-	"8.0.0.0/5":           true,
-	"16.0.0.0/4":          true,
-	"32.0.0.0/3":          true,
-	"64.0.0.0/2":          true,
-	"64.0.0.0/3":          true,
-	"96.0.0.0/6":          true,
+	"10.0.0.0/8":          true,
 	"100.64.0.0/10":       true,
-	"100.128.0.0/9":       true,
 	"128.0.0.0/1":         true,
 	"198.18.0.0/15":       true,
 	"fd7a:115c:a1e0::/48": true,
@@ -81,8 +74,37 @@ var commonIgnoreHosts = map[string]bool{
 	"linux":     true,
 	"darwin":    true,
 	"windows":   true,
+	"macos":     true,
+	"ios":       true,
+	"android":   true,
 	"default":   true,
 	"unknown":   true,
+	"net":       true,
+	"home":      true,
+	"work":      true,
+	"dev":       true,
+	"lab":       true,
+	"test":      true,
+	"info":      true,
+	"warn":      true,
+	"fail":      true,
+	"skip":      true,
+	"peer":      true,
+	"proxy":     true,
+	"tailscale": true,
+	"direct":    true,
+	"relay":     true,
+	"host":      true,
+	"node":      true,
+	"user":      true,
+	"admin":     true,
+	"server":    true,
+	"client":    true,
+	"router":    true,
+	"gateway":   true,
+	"self":      true,
+	"online":    true,
+	"offline":   true,
 	"<主机名>":     true,
 }
 
@@ -99,13 +121,16 @@ func New(hostnames ...string) *Redactor {
 }
 
 // WithHostnames 返回追加了主机名脱敏规则的新 Redactor。
-// 会忽略过短（<3 字符）或常见通用词（如 localhost、mac、win、ipad）。
+// 会忽略过短（<3 字符或 <4 位纯字母）、常见通用词或报告关键字，并采用整词边界匹配。
 func (r *Redactor) WithHostnames(names ...string) *Redactor {
 	var valid []string
 	seen := make(map[string]bool)
 	for _, raw := range names {
 		h := strings.TrimSpace(raw)
 		if h == "" || utf8.RuneCountInString(h) < 3 {
+			continue
+		}
+		if len(h) < 4 && isPureASCIILetters(h) {
 			continue
 		}
 		lh := strings.ToLower(h)
@@ -122,12 +147,22 @@ func (r *Redactor) WithHostnames(names ...string) *Redactor {
 		hostnames: append([]*regexp.Regexp(nil), r.hostnames...),
 	}
 	for _, h := range valid {
-		re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(h))
+		re, err := regexp.Compile(`(?i)(^|[^A-Za-z0-9-])` + regexp.QuoteMeta(h) + `($|[^A-Za-z0-9-])`)
 		if err == nil {
 			out.hostnames = append(out.hostnames, re)
 		}
 	}
 	return out
+}
+
+func isPureASCIILetters(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+			return false
+		}
+	}
+	return true
 }
 
 // String 返回脱敏后的文本。
@@ -139,7 +174,13 @@ func (r *Redactor) String(s string) string {
 	s = reIPv6.ReplaceAllStringFunc(s, ipv6)
 	s = reIPv4.ReplaceAllStringFunc(s, ipv4)
 	for _, re := range r.hostnames {
-		s = re.ReplaceAllString(s, "<主机名>")
+		for pass := 0; pass < 2; pass++ {
+			next := re.ReplaceAllString(s, "${1}<主机名>${2}")
+			if next == s {
+				break
+			}
+			s = next
+		}
 	}
 	return s
 }
@@ -152,6 +193,15 @@ func String(s string) string { return defaultRedactor.String(s) }
 
 // Bytes 是 String 的 []byte 版本。
 func Bytes(b []byte) []byte { return defaultRedactor.Bytes(b) }
+
+func isIgnoredWinUser(user string) bool {
+	switch strings.ToLower(strings.TrimSpace(user)) {
+	case "public", "default", "default user", "all users", "user", "<user>":
+		return true
+	default:
+		return false
+	}
+}
 
 func redactPaths(s string) string {
 	s = reUnixUserPath.ReplaceAllStringFunc(s, func(m string) string {
@@ -166,25 +216,30 @@ func redactPaths(s string) string {
 		}
 		return sub[1] + "<user>"
 	})
-	s = reWinUserPath.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reWinUserPath.FindStringSubmatch(m)
-		if len(sub) != 5 {
+	s = reWinUserPathSlash.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reWinUserPathSlash.FindStringSubmatch(m)
+		if len(sub) != 6 || isIgnoredWinUser(sub[4]) {
 			return m
 		}
-		user := sub[4]
-		switch strings.ToLower(user) {
-		case "public", "default", "user", "<user>":
+		return sub[1] + sub[2] + "Users" + sub[3] + "<user>" + sub[5]
+	})
+	s = reWinUserPath.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reWinUserPath.FindStringSubmatch(m)
+		if len(sub) != 5 || isIgnoredWinUser(sub[4]) {
 			return m
 		}
 		return sub[1] + sub[2] + "Users" + sub[3] + "<user>"
 	})
-	s = reWinFwdPath.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reWinFwdPath.FindStringSubmatch(m)
-		if len(sub) != 3 {
+	s = reWinFwdPathSlash.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reWinFwdPathSlash.FindStringSubmatch(m)
+		if len(sub) != 4 || isIgnoredWinUser(sub[2]) {
 			return m
 		}
-		switch strings.ToLower(sub[2]) {
-		case "public", "default", "user", "<user>":
+		return sub[1] + "<user>" + sub[3]
+	})
+	s = reWinFwdPath.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reWinFwdPath.FindStringSubmatch(m)
+		if len(sub) != 3 || isIgnoredWinUser(sub[2]) {
 			return m
 		}
 		return sub[1] + "<user>"
@@ -211,13 +266,17 @@ func ipv4(m string) string {
 	}
 	addrPart := m
 	cidrSuffix := ""
+	var prefix netip.Prefix
+	hasPrefix := false
 	if i := strings.IndexByte(m, '/'); i >= 0 {
 		addrPart = m[:i]
 		cidrSuffix = m[i:]
-		// 校验 CIDR 合法性，非法掩码交由下面逻辑或保持原样
-		if _, err := netip.ParsePrefix(m); err != nil {
+		p, err := netip.ParsePrefix(m)
+		if err != nil {
 			return m
 		}
+		prefix = p
+		hasPrefix = true
 	}
 	a, err := netip.ParseAddr(addrPart)
 	if err != nil {
@@ -239,6 +298,10 @@ func ipv4(m string) string {
 		}
 		return itoa(b[0]) + ".x.x.x" + cidrSuffix
 	default:
+		// 保留公网大块聚合路由前缀（如 112.0.0.0/5、96.0.0.0/6），便于诊断路由命中网段
+		if hasPrefix && prefix.Addr() == prefix.Masked().Addr() && prefix.Bits() <= 16 {
+			return m
+		}
 		return "<公网IPv4>" + cidrSuffix
 	}
 }

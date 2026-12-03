@@ -57,7 +57,9 @@ func testDeps(stdout, stderr *bytes.Buffer, diagFindings, peerFindings []finding
 		tsCheck: func(tailscale.Config) engine.Check {
 			return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.not_installed", finding.Skip, "未安装")}}
 		},
-		redactBytes: redact.Bytes,
+		redactBytes: func(b []byte, extraHosts []string) []byte {
+			return redact.New(extraHosts...).Bytes(b)
+		},
 	}
 }
 
@@ -147,6 +149,44 @@ func TestPeerFriendlyErrors(t *testing.T) {
 		}
 		if !strings.Contains(errBuf.String(), tc.want) {
 			t.Errorf("peer %q 错误提示应包含 %q，实际：%q", tc.arg, tc.want, errBuf.String())
+		}
+	}
+}
+
+func TestRedactTailscaleDeviceNames(t *testing.T) {
+	findings := []finding.Finding{
+		finding.New("tailscale.self", finding.Info, "本机 johns-macbook-pro（100.101.1.2）").
+			WithEvidence("self_name", "johns-macbook-pro"),
+		finding.New("tailscale.peer_direct", finding.OK, "desktop-463i93p (windows)：IPv6 直连").
+			WithEvidence("peer", "desktop-463i93p"),
+		finding.New("tailscale.peer_idle", finding.Info, "1 台在线设备暂无流量").
+			WithDetail("空闲设备：johns-ipad (iOS)").
+			WithEvidence("idle_peer", "johns-ipad"),
+		finding.New("tailscale.peer_offline", finding.Info, "离线设备 1 台：iphone-15-pro-max (iOS)").
+			WithEvidence("offline_peer", "iphone-15-pro-max"),
+	}
+
+	for _, jsonFlag := range []bool{false, true} {
+		var out, errBuf bytes.Buffer
+		args := []string{"diagnose", "--redact", "-v"}
+		if jsonFlag {
+			args = append(args, "--json")
+		}
+		code := execute(args, testDeps(&out, &errBuf, findings, nil))
+		if code != ExitOK {
+			t.Fatalf("json=%v code=%d stderr=%s", jsonFlag, code, errBuf.String())
+		}
+		text := out.String()
+		for _, leaked := range []string{"johns-macbook-pro", "desktop-463i93p", "johns-ipad", "iphone-15-pro-max"} {
+			if strings.Contains(text, leaked) {
+				t.Errorf("json=%v --redact 泄露了设备名 %q：\n%s", jsonFlag, leaked, text)
+			}
+		}
+		if jsonFlag {
+			var rep engine.Report
+			if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+				t.Fatalf("脱敏后 JSON 非法：%v\n%s", err, text)
+			}
 		}
 	}
 }

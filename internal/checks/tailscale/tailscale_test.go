@@ -49,6 +49,9 @@ func TestAnalyzeStatusRunningAndSameLANRelay(t *testing.T) {
 	if len(m["tailscale.self"]) != 1 || m["tailscale.self"][0].Severity != finding.Info {
 		t.Fatalf("应输出 tailscale.self：%v", m)
 	}
+	if !hasEvidence(m["tailscale.self"][0], "self_name", "yuehan-mbp") {
+		t.Errorf("tailscale.self 应附带 self_name 证据：%+v", m["tailscale.self"][0].Evidence)
+	}
 
 	// desktop-463i93p 候选 10.20.5.6:41641 与本机 10.20.3.4/16 同网段却走 hkg → peer_relay_lan
 	lanRelays := m["tailscale.peer_relay_lan"]
@@ -75,6 +78,18 @@ func TestAnalyzeStatusRunningAndSameLANRelay(t *testing.T) {
 	if len(m["tailscale.peer_offline"]) != 1 || !strings.Contains(m["tailscale.peer_offline"][0].Title, "azure-pacific") {
 		t.Fatalf("离线设备归并异常：%v", m["tailscale.peer_offline"])
 	}
+	if !hasEvidence(m["tailscale.peer_offline"][0], "offline_peer", "azure-pacific") {
+		t.Errorf("peer_offline 应附带 offline_peer 证据：%+v", m["tailscale.peer_offline"][0].Evidence)
+	}
+}
+
+func hasEvidence(f finding.Finding, k, v string) bool {
+	for _, ev := range f.Evidence {
+		if ev.Key == k && ev.Value == v {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAnalyzeStoppedAndNeedsLogin(t *testing.T) {

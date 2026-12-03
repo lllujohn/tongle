@@ -57,19 +57,22 @@ type ProxyTUN struct {
 
 // Facts 是 Analyze 需要的全部事实。
 type Facts struct {
-	Ifaces         []platform.Interface
-	IfacesErr      error
-	Table4         []platform.Route
-	Table4Err      error
-	ProxyTUNs      []ProxyTUN
-	HasTailscale   bool
-	TailscaleIfs   []platform.Interface
-	TSTargetChecks []RouteCheck
-	EndpointChecks []RouteCheck
-	LANCheck       *RouteCheck
-	MagicDNSName   string
-	MagicDNSAddrs  []netip.Addr
-	UserTargets    []netip.Addr
+	Ifaces          []platform.Interface
+	IfacesErr       error
+	Default4        platform.Route
+	Default4Err     error
+	Table4          []platform.Route
+	Table4Err       error
+	ProxyTUNs       []ProxyTUN
+	HasTailscale    bool
+	AllOnlineDirect bool
+	TailscaleIfs    []platform.Interface
+	TSTargetChecks  []RouteCheck
+	EndpointChecks  []RouteCheck
+	LANCheck        *RouteCheck
+	MagicDNSName    string
+	MagicDNSAddrs   []netip.Addr
+	UserTargets     []netip.Addr
 }
 
 var splitRoutePrefixes = map[netip.Prefix]bool{
@@ -94,6 +97,7 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	if f.IfacesErr != nil {
 		return Analyze(f)
 	}
+	f.Default4, f.Default4Err = env.Platform.DefaultRoute(ctx, platform.IPv4)
 	f.Table4, f.Table4Err = env.Platform.RouteTable(ctx, platform.IPv4)
 	f.ProxyTUNs = detectProxyTUNs(f.Ifaces, f.Table4)
 
@@ -110,6 +114,18 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 			status = st
 			if st.BackendState == "Running" {
 				f.HasTailscale = true
+				onlineCount := 0
+				allDirect := true
+				for _, p := range st.Peers() {
+					if !p.Online {
+						continue
+					}
+					onlineCount++
+					if p.CurAddr == "" {
+						allDirect = false
+					}
+				}
+				f.AllOnlineDirect = onlineCount > 0 && allDirect
 			}
 		}
 	}
@@ -125,11 +141,11 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		f.TSTargetChecks = append(f.TSTargetChecks, RouteCheck{Target: tgt, Route: rt, Err: rerr})
 	}
 
-	// (B) 打洞外层公网端点检查（只要有 Tailscale 且开了代理 TUN，或 Status 里有候选公网端点）
-	if f.HasTailscale {
+	// (B) 打洞外层公网端点检查（跳过已直连的 peer，且全部直连时不回退查 1.1.1.1）
+	if f.HasTailscale && !f.AllOnlineDirect {
 		epTargets := pickPublicEndpoints(status)
 		if len(epTargets) == 0 && len(f.ProxyTUNs) > 0 {
-			// 在线 peer 的 Addrs 为空时，用 1.1.1.1（只查内核路由表，不发包）判断公网 UDP 是否会进 TUN
+			// 在线但未直连的 peer 的 Addrs 为空时，用 1.1.1.1（只查内核路由表，不发包）判断公网路由是否走 TUN
 			epTargets = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 		}
 		for _, ep := range epTargets {
@@ -315,7 +331,15 @@ func Analyze(f Facts) []finding.Finding {
 		out = append(out, fnd)
 	}
 
-	// 4. 外层打洞公网端点是否走代理 TUN
+	// 4. 外层打洞公网端点是否走代理 TUN（区分默认路由真走 TUN vs 仅拆分路由）
+	defaultViaProxy := false
+	defaultProxyLabel := ""
+	if f.Default4Err == nil {
+		if l, yes := isProxyIface(f.Default4); yes {
+			defaultViaProxy = true
+			defaultProxyLabel = l
+		}
+	}
 	var epHijacked []RouteCheck
 	for _, chk := range f.EndpointChecks {
 		if chk.Err != nil {
@@ -325,15 +349,26 @@ func Analyze(f Facts) []finding.Finding {
 			epHijacked = append(epHijacked, chk)
 		}
 	}
-	if len(epHijacked) > 0 {
+	switch {
+	case defaultViaProxy:
+		fnd := finding.New("proxy.endpoint_via_tun", finding.Warn,
+			fmt.Sprintf("系统默认路由已指向代理 TUN（%s），Tailscale 外层打洞流量会走代理", defaultProxyLabel)).
+			WithDetail("即使排除了 100.64.0.0/10 虚拟网段，因为当前默认出口就是代理网卡 %s，Tailscale 底层发出的 P2P 打洞包还是会进代理被转手，容易打洞失败退化走中继。", defaultProxyLabel).
+			WithFix(endpointViaTUNFix()...).
+			WithEvidence("default_route_iface", f.Default4.Iface)
+		for _, e := range epHijacked {
+			fnd = fnd.WithEvidence("endpoint_route."+e.Target.String(), fmt.Sprintf("iface=%s dst=%s", e.Route.Iface, nonZeroPrefix(e.Route.Dst)))
+		}
+		out = append(out, fnd)
+	case len(epHijacked) > 0 && !f.AllOnlineDirect:
 		first := epHijacked[0]
 		pLabel := first.Route.Iface
 		if it, ok := platform.FindInterface(f.Ifaces, first.Route.Iface); ok {
 			pLabel = it.Label()
 		}
-		fnd := finding.New("proxy.endpoint_via_tun", finding.Warn,
-			fmt.Sprintf("Tailscale 打洞用的外层公网流量仍会经过代理 TUN（%s）", pLabel)).
-			WithDetail("就算已经排除了 100.64.0.0/10 虚拟网段，Tailscale 底层尝试 P2P 直连时发的加密 UDP 包目的地是对方公网 IP，目前仍会被 %s 接管并经代理转手，容易打洞失败退化走香港/东京中继。", pLabel).
+		fnd := finding.New("proxy.endpoint_via_tun", finding.Info,
+			fmt.Sprintf("代理 TUN（%s）通过拆分路由接管了公网流量（一般不影响 Tailscale）", pLabel)).
+			WithDetail("Tailscale 通常会直接绑定物理网卡（默认出口）绕过代理的拆分路由。只有当你运行 `tongle tailscale --ping` 实测仍走中继时，才需要按下面步骤处理。").
 			WithFix(endpointViaTUNFix()...)
 		for _, e := range epHijacked {
 			fnd = fnd.WithEvidence("endpoint_route."+e.Target.String(), fmt.Sprintf("iface=%s dst=%s", e.Route.Iface, nonZeroPrefix(e.Route.Dst)))
@@ -430,18 +465,14 @@ func pickPublicEndpoints(status *tsapi.Status) []netip.Addr {
 		}
 	}
 	for _, p := range status.Peers() {
-		if !p.Online {
-			continue
+		if !p.Online || p.CurAddr != "" {
+			continue // 已直连的设备说明打洞没被拦，跳过
 		}
-		tryAdd(p.CurAddr)
 		for _, a := range p.Addrs {
 			tryAdd(a)
 			if len(out) >= 2 {
 				return out
 			}
-		}
-		if len(out) >= 2 {
-			return out
 		}
 	}
 	return out

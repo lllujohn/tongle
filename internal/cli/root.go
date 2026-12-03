@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/inconshreveable/mousetrap"
@@ -52,12 +53,13 @@ type runtimeDeps struct {
 	peerCheck      func(cfg peer.Config) engine.Check
 	proxyCheck     func(cfg proxy.Config) engine.Check
 	tsCheck        func(cfg tailscale.Config) engine.Check
-	redactBytes    func(b []byte) []byte
+	redactBytes    func(b []byte, extraHosts []string) []byte
 }
 
 func defaultDeps() runtimeDeps {
 	host, _ := os.Hostname()
-	redactor := redact.New(host)
+	shortHost := strings.SplitN(host, ".", 2)[0]
+	redactor := redact.New(host, shortHost)
 	return runtimeDeps{
 		stdout: os.Stdout,
 		stderr: os.Stderr,
@@ -80,8 +82,8 @@ func defaultDeps() runtimeDeps {
 		peerCheck:  func(cfg peer.Config) engine.Check { return peer.New(cfg) },
 		proxyCheck: func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
 		tsCheck:    func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
-		redactBytes: func(b []byte) []byte {
-			return redactor.Bytes(b)
+		redactBytes: func(b []byte, extraHosts []string) []byte {
+			return redactor.WithHostnames(extraHosts...).Bytes(b)
 		},
 	}
 }
@@ -141,7 +143,7 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	pf.BoolVarP(&g.verbose, "verbose", "v", false, "显示每条结论的判断依据")
 	pf.BoolVar(&g.ascii, "ascii", defaultASCII(), "用文字图标代替 emoji（老式 Windows 控制台）")
 	pf.StringVarP(&g.output, "output", "o", "", "同时把报告保存到指定文件")
-	pf.DurationVar(&g.timeout, "timeout", 10*time.Second, "每项检查的超时时间")
+	pf.DurationVar(&g.timeout, "timeout", defaultTimeout(), "每项检查的超时时间")
 
 	root.AddCommand(
 		newDiagnoseCmd(g, exit, deps),
@@ -171,10 +173,11 @@ func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, chec
 	}
 	out := buf.Bytes()
 	if g.redact {
+		extraHosts := collectReportHostnames(rep)
 		if deps.redactBytes != nil {
-			out = deps.redactBytes(out)
+			out = deps.redactBytes(out, extraHosts)
 		} else {
-			out = redact.Bytes(out)
+			out = redact.New(extraHosts...).Bytes(out)
 		}
 	}
 	_, _ = cmd.OutOrStdout().Write(out)
@@ -191,6 +194,31 @@ func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, chec
 		return ExitProblem
 	}
 	return ExitOK
+}
+
+func collectReportHostnames(rep engine.Report) []string {
+	var hosts []string
+	for _, s := range rep.Sections {
+		for _, f := range s.Findings {
+			for _, ev := range f.Evidence {
+				switch ev.Key {
+				case "peer", "self_name", "self_host", "idle_peer", "offline_peer":
+					if ev.Value != "" {
+						hosts = append(hosts, ev.Value)
+					}
+				}
+			}
+		}
+	}
+	return hosts
+}
+
+func defaultTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		// Windows 上连续冷启动 PowerShell 较慢，默认留足 20s
+		return 20 * time.Second
+	}
+	return 10 * time.Second
 }
 
 func defaultASCII() bool {
