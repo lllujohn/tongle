@@ -40,11 +40,13 @@
 | `tongle peer <对方IP>` | 判断两台同网设备是不是被学校隔离了 | 无特权触发 ARP，比对**对方 MAC 是否等于网关 MAC（网关代答拦截）**，配合 TCP 常用端口探测区分“被拦 / 没开服务 / 防火墙挡” |
 | `tongle proxy-check` | 检查 Clash / sing-box 等代理会不会和组网冲突 | 向内核查询 `100.64.0.0/10` 及打洞公网端点的真实出口网卡，发现劫持直接生成可复制的排除配置 |
 | `tongle tailscale` (`ts`) | 查看每台设备是直连还是绕中继 | 解析 `tailscale status --json` 与 `--ping`，识别“同在校园网却绕香港中继”等异常 |
+| `tongle ui` | 启动本地浏览器可视化诊断界面 | 仅监听本机 `127.0.0.1`，动态 SVG 校园网链路拓扑图、一键脱敏切换、一键复制代理配置、内嵌 `peer` 隔离与 `ts --ping` 实测 |
 
 常用全局参数：
 - `--redact`：隐藏 IP、MAC、主机路径，生成适合发帖求助的脱敏报告
 - `-v, --verbose`：显示每条结论底层的原始判断依据
 - `--json`：输出带 `schema_version` 的结构化 JSON（供程序或后续各校 Wiki 汇总使用）
+- `--html <文件>`：同步导出可离线打开的单文件交互式 HTML 报告（如 `tongle diagnose --redact --html report.html`）
 
 ### 第二版预告（v0.2 · Windows 远程桌面安全配置）
 

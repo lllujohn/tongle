@@ -191,3 +191,40 @@ func TestRedactTailscaleDeviceNames(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLReportExportAndRedaction(t *testing.T) {
+	findings := []finding.Finding{
+		finding.New("tailscale.self", finding.Info, "本机 johns-macbook-pro（100.101.1.2）").
+			WithEvidence("self_name", "johns-macbook-pro"),
+		finding.New("tailscale.peer_idle", finding.Info, "1 台在线设备暂无流量").
+			WithDetail("空闲设备：bob (macOS)").
+			WithEvidence("idle_peer", "bob"),
+	}
+	htmlPath := filepath.Join(t.TempDir(), "tongle-report.html")
+	var out, errBuf bytes.Buffer
+	code := execute([]string{"diagnose", "--json", "--redact", "--html", htmlPath}, testDeps(&out, &errBuf, findings, nil))
+	if code != ExitOK {
+		t.Fatalf("退出码 = %d，stderr = %s", code, errBuf.String())
+	}
+	// stdout 必须是纯净合法 JSON，不被 stderr 提示污染
+	var rep engine.Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("stdout JSON 非法：%v\n%s", err, out.String())
+	}
+	if !strings.Contains(errBuf.String(), "已生成可视化报告：") {
+		t.Errorf("stderr 应提示已生成可视化报告，实际：%q", errBuf.String())
+	}
+	rawHTML, err := os.ReadFile(htmlPath)
+	if err != nil {
+		t.Fatalf("读取生成的 HTML 失败：%v", err)
+	}
+	htmlStr := string(rawHTML)
+	if !strings.HasPrefix(htmlStr, "<!DOCTYPE html>") || !strings.Contains(htmlStr, `"mode":"static"`) || !strings.Contains(htmlStr, `"redacted":true`) {
+		t.Error("生成的 HTML 报告格式异常")
+	}
+	for _, leaked := range []string{"johns-macbook-pro", "100.101.1.2", `"bob"`} {
+		if strings.Contains(htmlStr, leaked) {
+			t.Errorf("HTML 脱敏报告泄露了敏感内容 %q", leaked)
+		}
+	}
+}

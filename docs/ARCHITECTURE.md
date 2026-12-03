@@ -32,7 +32,8 @@ tongle/
 │   │   ├── peer/                 设备隔离：ARP 代答 + TCP 探测（T05）
 │   │   ├── proxy/                代理 TUN 与 Tailscale 冲突（T06）
 │   │   └── tailscale/            直连/中继/延迟（T07）
-│   ├── report/                   文本（中文）/ JSON 渲染
+│   ├── report/                   文本（中文）/ JSON / 单文件交互式 HTML 渲染（含 go:embed 前端）
+│   ├── webui/                    仅监听 127.0.0.1 的本地只读 Web UI（tongle ui，零外部依赖）
 │   ├── redact/                   脱敏（基础版已实现，T08 扩展）
 │   └── version/                  版本号（-ldflags 注入）
 ├── docs/
@@ -63,8 +64,11 @@ flowchart LR
     ENG --> REP["engine.Report"]
     REP --> TXT["report.WriteText"]
     REP --> JSON["report.WriteJSON"]
-    TXT & JSON --> RED["redact（--redact 时）"]
-    RED --> OUT["stdout"]
+    JSON --> RED["redact（--redact 时，仅脱敏 JSON/文本）"]
+    TXT --> RED
+    RED --> OUT["stdout / -o 文件"]
+    RED --> HTML["report.WriteHTMLFromJSON（--html 单文件报告）"]
+    RED --> WEB["webui（127.0.0.1 本地可视化界面）"]
 ```
 
 ## 检查项的标准写法

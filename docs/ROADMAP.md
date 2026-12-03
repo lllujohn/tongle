@@ -61,7 +61,7 @@ type Change interface {
 - 脚本把 Issue 汇总成 Wiki 表格：各校是否 AP 隔离、有无 IPv6、NAT 难易、UDP 是否通；
 - 规则库 `docs/RULES.md` 根据新数据补充。
 
-## v1.0 — 图形界面
+## v1.0 — 图形界面（可视化内核已在 v0.1 提前落地）
 
-- Wails 套壳：Go 后端直接复用 `engine.Run` 返回的 `Report` 结构，前端渲染；
-- 在此之前**不要**为 GUI 改动 engine/finding 契约——JSON 格式就是前后端接口。
+- **v0.1 已落地（零依赖单文件）**：`internal/report/ui/` 统一内嵌静态前端 + `tongle ui` 本地回环浏览器界面（仅监听 `127.0.0.1`、一次性随机 Token 防 CSRF、动态 SVG 链路拓扑图、一键脱敏视图与配置复制）+ `--html` 离线单文件交互报告；
+- **v1.0 Wails 原生桌面套壳**：Go 后端直接复用 `engine.Run` 返回的 `Report` 结构，前端 100% 复用现有可视化页面，无需改动 engine/finding 契约——JSON 格式就是前后端接口。

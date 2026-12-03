@@ -42,6 +42,7 @@ type globalFlags struct {
 	verbose bool
 	ascii   bool
 	output  string
+	html    string
 	timeout time.Duration
 }
 
@@ -143,6 +144,7 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	pf.BoolVarP(&g.verbose, "verbose", "v", false, "显示每条结论的判断依据")
 	pf.BoolVar(&g.ascii, "ascii", defaultASCII(), "用文字图标代替 emoji（老式 Windows 控制台）")
 	pf.StringVarP(&g.output, "output", "o", "", "同时把报告保存到指定文件")
+	pf.StringVar(&g.html, "html", "", "同时生成单文件交互式 HTML 可视化报告（如 report.html）")
 	pf.DurationVar(&g.timeout, "timeout", defaultTimeout(), "每项检查的超时时间")
 
 	root.AddCommand(
@@ -150,6 +152,7 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 		newPeerCmd(g, exit, deps),
 		newProxyCheckCmd(g, exit, deps),
 		newTailscaleCmd(g, exit, deps),
+		newUICmd(g, exit, deps),
 		newVersionCmd(),
 	)
 	return root
@@ -173,12 +176,7 @@ func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, chec
 	}
 	out := buf.Bytes()
 	if g.redact {
-		extraHosts := collectReportHostnames(rep)
-		if deps.redactBytes != nil {
-			out = deps.redactBytes(out, extraHosts)
-		} else {
-			out = (&redact.Redactor{}).WithTrustedHostnames(extraHosts...).Bytes(out)
-		}
+		out = redactReportBytes(deps, out, rep)
 	}
 	_, _ = cmd.OutOrStdout().Write(out)
 
@@ -190,10 +188,40 @@ func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, chec
 		fmt.Fprintf(cmd.ErrOrStderr(), "已保存报告到：%s\n", g.output)
 	}
 
+	if g.html != "" {
+		var jbuf bytes.Buffer
+		if jerr := report.WriteJSON(&jbuf, rep); jerr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "生成 HTML 报告失败：%v\n", jerr)
+			return ExitError
+		}
+		jbytes := jbuf.Bytes()
+		if g.redact {
+			jbytes = redactReportBytes(deps, jbytes, rep)
+		}
+		var hbuf bytes.Buffer
+		if herr := report.WriteHTMLFromJSON(&hbuf, jbytes, report.HTMLOptions{Redacted: g.redact}); herr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "生成 HTML 报告失败：%v\n", herr)
+			return ExitError
+		}
+		if werr := os.WriteFile(g.html, hbuf.Bytes(), 0o600); werr != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "保存可视化报告到 %s 失败：%v\n", g.html, werr)
+			return ExitError
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "已生成可视化报告：%s\n", g.html)
+	}
+
 	if rep.Worst() == finding.Fail {
 		return ExitProblem
 	}
 	return ExitOK
+}
+
+func redactReportBytes(deps runtimeDeps, b []byte, rep engine.Report) []byte {
+	extraHosts := collectReportHostnames(rep)
+	if deps.redactBytes != nil {
+		return deps.redactBytes(b, extraHosts)
+	}
+	return (&redact.Redactor{}).WithTrustedHostnames(extraHosts...).Bytes(b)
 }
 
 func collectReportHostnames(rep engine.Report) []string {

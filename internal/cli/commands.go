@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/lllujohn/tongle/internal/checks/tailscale"
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/version"
+	"github.com/lllujohn/tongle/internal/webui"
 )
 
 func newDiagnoseCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
@@ -106,6 +109,63 @@ func newTailscaleCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command
 		},
 	}
 	cmd.Flags().BoolVar(&ping, "ping", false, "逐台 ping 一次，得到真实的连接方式和延迟（更准但更慢）")
+	return cmd
+}
+
+func newUICmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
+	var port int
+	var noOpen bool
+	cmd := &cobra.Command{
+		Use:   "ui",
+		Short: "启动本地浏览器可视化诊断界面（仅本机 127.0.0.1 可访问，默认只读）",
+		Example: `  tongle ui
+  tongle ui --port 18923 --no-open`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			srv, err := webui.NewServer(webui.Deps{
+				NewEnv:           deps.newEnv,
+				DiagnoseChecks:   deps.diagnoseChecks,
+				PeerCheck:        deps.peerCheck,
+				ProxyCheck:       deps.proxyCheck,
+				TSCheck:          deps.tsCheck,
+				RedactBytes:      deps.redactBytes,
+				CollectHostnames: collectReportHostnames,
+				Timeout:          g.timeout,
+			})
+			if err != nil {
+				*exit = ExitError
+				return err
+			}
+			url, done, err := srv.Start(port)
+			if err != nil {
+				*exit = ExitError
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "通了可视化界面已启动：%s\n仅本机可访问（127.0.0.1），默认只读且零遥测。按 Ctrl+C 退出。\n", url)
+			if !noOpen {
+				if oerr := webui.OpenBrowser(url); oerr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "自动打开浏览器失败（请手动访问上方地址）：%v\n", oerr)
+				}
+			}
+			select {
+			case <-cmd.Context().Done():
+				shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = srv.Shutdown(shutCtx)
+				*exit = ExitOK
+				return nil
+			case serr := <-done:
+				if serr != nil {
+					*exit = ExitError
+					return serr
+				}
+				*exit = ExitOK
+				return nil
+			}
+		},
+	}
+	cmd.Flags().IntVar(&port, "port", 0, "本机监听端口（默认 0 自动分配空闲端口）")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "仅启动服务，不自动拉起系统浏览器")
 	return cmd
 }
 

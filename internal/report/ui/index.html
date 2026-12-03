@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>通了 tongle · 校园网多设备互联体检</title>
+  <style>/*__TONGLE_STYLE__*/</style>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+            <rect x="1.5" y="1.5" width="25" height="25" rx="7" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8.5 18.5C8.5 14.2 11.4 10.5 14 10.5C16.6 10.5 19.5 14.2 19.5 18.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="8.5" cy="18.5" r="2.2" fill="currentColor"/>
+            <circle cx="19.5" cy="18.5" r="2.2" fill="currentColor"/>
+            <circle cx="14" cy="10.5" r="2.4" fill="var(--ok)"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <div class="brand-row">
+            <span class="brand-title">通了</span>
+            <span class="brand-slug">tongle</span>
+            <span class="meta-pill mono" id="meta-version">—</span>
+          </div>
+          <div class="brand-sub mono" id="meta-env">准备就绪 · 仅本机只读诊断</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="mode-badge" id="mode-badge">
+          <span class="pulse-dot"></span>
+          <span id="mode-badge-text">仅本机回环 · 零遥测</span>
+        </span>
+
+        <div class="segmented live-only" id="redact-toggle" role="group" aria-label="隐私脱敏切换">
+          <button type="button" class="seg-btn active" data-redact="true" title="隐藏 IP、MAC、路径和设备名，适合截图与求助">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            脱敏视图
+          </button>
+          <button type="button" class="seg-btn" data-redact="false" title="仅在本机查看原始 IP 与设备名">本机原值</button>
+        </div>
+
+        <span class="static-privacy-badge static-only" id="static-privacy-badge"></span>
+
+        <button type="button" class="btn btn-primary live-only" id="btn-diagnose">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <span>重新体检</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost live-only" id="btn-export-html" title="导出独立可离线打开的交互式 HTML 报告">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>导出 HTML</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost" id="btn-copy-json" title="复制当前报告的结构化 JSON">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span id="btn-copy-json-text">复制 JSON</span>
+        </button>
+
+        <button type="button" class="btn-icon" id="btn-theme" aria-label="切换浅色与深色主题" title="切换浅色 / 深色主题">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="progress-rail" id="progress-rail" aria-hidden="true"><div class="progress-bar"></div></div>
+  </header>
+
+  <main class="container">
+    <!-- 顶部执行摘要与 4 格精密指标 -->
+    <section class="hero-card" id="hero-card">
+      <div class="hero-top">
+        <div class="hero-headline">
+          <div class="eyebrow-row">
+            <span class="eyebrow mono">CAMPUS CONNECTIVITY TELEMETRY</span>
+            <span class="hero-time mono" id="hero-time">—</span>
+          </div>
+          <h1 id="verdict-title">正在准备体检环境…</h1>
+          <p class="hero-desc" id="verdict-desc">只读探测当前网卡、网关、IPv6、NAT 打洞、代理 TUN 分流与 Tailscale 组网状态。</p>
+        </div>
+        <div class="hero-summary" id="hero-summary">
+          <div class="summary-bar" id="summary-bar" aria-label="检查结论分布"></div>
+          <div class="summary-counts mono" id="summary-counts"></div>
+        </div>
+      </div>
+
+      <div class="kpi-grid" id="kpi-grid"></div>
+    </section>
+
+    <!-- 动态 SVG 校园网链路拓扑图 -->
+    <section class="panel topology-panel" id="topology-panel">
+      <div class="panel-header">
+        <div>
+          <span class="panel-kicker mono">SIGNAL PATH SCHEMATIC</span>
+          <h2>校园网多设备互联链路拓扑</h2>
+        </div>
+        <div class="topo-legend mono">
+          <span class="legend-item"><i class="dot dot-ok"></i>通畅</span>
+          <span class="legend-item"><i class="dot dot-warn"></i>受限 / 提醒</span>
+          <span class="legend-item"><i class="dot dot-fail"></i>隔离 / 阻塞</span>
+          <span class="legend-item"><i class="dot dot-skip"></i>未启用</span>
+        </div>
+      </div>
+      <div class="topology-scroll">
+        <div id="topology-mount" class="topology-mount"></div>
+      </div>
+      <div class="topology-hint">点击拓扑图中的任意节点，可快速定位至下方对应的诊断详情与修复建议。</div>
+    </section>
+
+    <!-- 交互式现场排查工作台（仅 Live 模式可见） -->
+    <section class="workbench-grid live-only" id="workbench">
+      <div class="panel tool-pod">
+        <div class="tool-pod-head">
+          <div>
+            <span class="panel-kicker mono">L2 ISOLATION PROBE · PEER</span>
+            <h3>同网段设备隔离实测</h3>
+          </div>
+          <span class="tool-tag mono">ARP + TCP</span>
+        </div>
+        <p class="tool-desc">输入同一校园网下另一台设备（如宿舍电脑或 Mac）的内网 IP，判断校园网是否做了网关 Proxy ARP 隔离。</p>
+        <form class="peer-form" id="peer-form">
+          <input type="text" id="peer-ip" class="input mono" placeholder="对方内网 IP，如 10.0.126.157" autocomplete="off" spellcheck="false" required>
+          <input type="text" id="peer-ports" class="input input-ports mono" placeholder="端口（默认 3389,22…）" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn btn-primary" id="btn-peer-run">开始探测</button>
+        </form>
+        <div class="tool-error" id="peer-error" role="alert"></div>
+      </div>
+
+      <div class="panel tool-pod">
+        <div class="tool-pod-head">
+          <div>
+            <span class="panel-kicker mono">P2P TRAVERSAL PROBE · TAILSCALE</span>
+            <h3>Tailscale 实时打洞测速</h3>
+          </div>
+          <span class="tool-tag mono">ts --ping</span>
+        </div>
+        <p class="tool-desc">向在线组网设备发送轻量 Ping 包，区分“静态空闲”与“真实中继”，实测 P2P 打洞结果和往返延迟（RTT）。</p>
+        <div class="ts-actions">
+          <button type="button" class="btn btn-secondary" id="btn-ts-ping">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+            <span>逐台 Ping 实测</span>
+          </button>
+          <span class="ts-status mono" id="ts-ping-status">仅测在线设备（最多 8 台）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 详细诊断分区卡片 -->
+    <section class="sections-toolbar">
+      <div class="toolbar-left">
+        <span class="panel-kicker mono">DIAGNOSTIC FINDINGS</span>
+        <h2>分项诊断报告</h2>
+      </div>
+      <div class="toolbar-right">
+        <div class="filter-pills" id="filter-pills" role="group" aria-label="按严重程度筛选">
+          <button type="button" class="filter-pill active" data-filter="all">全部</button>
+          <button type="button" class="filter-pill" data-filter="attention">需关注</button>
+          <button type="button" class="filter-pill" data-filter="ok">仅正常</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-evidence">展开全部依据</button>
+      </div>
+    </section>
+
+    <div class="sections-stack" id="sections-stack"></div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner mono">
+      <span>通了 tongle · 默认只读 · 零遥测 · 所有诊断均在本机完成</span>
+      <span id="footer-schema">schema v1</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script id="tongle-bootstrap" type="application/json">/*__TONGLE_BOOTSTRAP__*/</script>
+  <script>/*__TONGLE_SCRIPT__*/</script>
+</body>
+</html>
