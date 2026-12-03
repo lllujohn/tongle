@@ -42,18 +42,24 @@
 
 ---
 
-## 四、供 Opus 裁决的「下一步更新方向」核心决策清单
+## 四、全网竞品摸底结论、差异化新定位与供 Opus 审定的决策清单
 
-1. **下一迭代主线优先级排序（选一或组合定序）**：
-   - **路线 A（`v0.1.x` 补强与真机扫尾）**：在 Windows 11 真机实测刚上线的「双击直开 Web UI + `install.ps1` + 中文环境表现」；补齐 `platform_linux.go`（服务校园网台式机/实验室 Ubuntu 与 WSL）；增加一键复制 Markdown 求助摘要与 GitHub Issue 表单模板；评估补充 ZeroTier / EasyTier 冲突与连接检查。
-   - **路线 B（启动 `v0.2` Windows RDP 安全加固）**：按 `docs/ROADMAP.md` 落地 `internal/change` 事务式变更引擎（`Read/Plan/Apply/Revert`、默认 dry-run、`%ProgramData%\tongle\backups\` 快照与失败回滚）及 `rdp harden/tune/export/restore`，解决“3389 要么全堵要么全校裸奔”。
-   - **路线 C（提前推进 `v0.3` 高校实测 Wiki + GitHub Pages 官网）**：先利用 `v0.1.0` 上线窗口期落地“提交我校校园网 JSON 数据”Issue 模板、数据汇总脚本和免费 GitHub Pages 演示页，用真实样本反向驱动规则库与 `v0.2` 优先级。
-2. **`v0.2` 系统修改能力与 Web UI 的权限隔离边界**：
-   - 进入 `v0.2` 涉及注册表与防火墙变更后，`tongle ui` 应当**严格保持只读**（界面只展示 dry-run 预览与一键复制管理员命令行，真正 `--apply` 只在提权终端执行），还是允许带强确认的本地写接口？请给出明确架构边界与安全依据。
-3. **长期桌面形态决策（单文件 `tongle ui` vs `v1.0` Wails 原生壳）**：
-   - 当前单文件约 3.1–3.5 MB、零 CGO、四平台零门槛构建，且已承载完整交互 UI；`v1.0` 原计划引入 Wails 桌面套壳（将大幅增加二进制体积、WebView2/CGO 构建链及未签名软件的系统拦截摩擦）。建议保留、延后还是用更轻量的托盘/快捷方式方案替代？
-4. **已知限制与技术债处理次序**：
-   - ① Windows PowerShell `ConstrainedLanguage` / 老旧系统控制台编码兼容性；② Go 后端新增 `Finding` 时前端 `app.js` 英文翻译容易漏同步的问题（是否应由测试检查 `Finding ID` 覆盖率，或把结构化文案迁回 Go）；③ `v0.1.1` 发布前最低限度真机验证清单应当包含哪些项。
+### 4.1 竞品红海（明确避开，绝不重复造轮子）
+- **已摸底现有工具**：`moonlight-stream/Internet-Hosting-Tool`（仅 Win 传统 UPnP 映射，不懂组网与代理）、`AlkaidLab/foundation-sunshine` / `SunshineMiaomiaoTool`（仅管宿主内部与分辨率）、`FoggyBytes/StreamTweak`（仅修 2.5G 网卡协商）、`tailscale netcheck` / `easytier-cli` / `NatTypeTester`（各管单工具孤岛状态）、`iperf3` / `Trippy`（高门槛无修复处方）。
+- **结论**：单纯做 NAT 检测、测速套壳或 Sunshine 宿主辅助插件均已同质化，**坚决不做**。
+
+### 4.2 全网真实空白与推荐新定位（破圈方案）
+- **核心判断**：海外工具默认无常驻代理且具备标准家宽；国内/亚太高频痛点在于 **「代理（Clash/Mihomo/sing-box TUN + Fake-IP）× 异地组网（Tailscale / EasyTier / ZeroTier）× 远控串流（Moonlight 多端口 UDP / RDP Shortpath / Parsec `-6023`）× 苛刻内网（AP 二层隔离 / CGNAT / Windows 公用网防火墙）」四层叠装打架**，目前全网仅靠博客手敲命令排查，**尚无一键跨层冲突裁判工具**。
+- **新定位提案**：从“仅限校园网”升级为 **「跨设备远控与串流直连的跨层冲突裁判」**（校园网保留为最高难度标杆场景），主打 **3 个独家抓手**：
+  1. **跨层冲突裁判 + 精确处方签**：在现有路由抢占检测上，补齐 **Clash/sing-box `Fake-IP (198.18.0.0/15)` 污染组网域名（`*.ts.net` 等）检测**、**EasyTier / ZeroTier 虚拟网卡与自定义网段识别**、**Windows 将组网网卡误判为“公用网络”拦截串流 UDP 端口检测**，直接输出填好本机真实网卡名/网段的 `fake-ip-filter` + 路由排除 + 防火墙修复片段。
+  2. **串流协议预设 + 免装 `iperf3` 的双端隧道体检**：① 单端实测台增加 `Moonlight/Sunshine`（TCP 47984/47989/48010 + UDP 47998–48010）、`Windows RDP`（TCP/UDP 3389 Shortpath）、`RustDesk/Parsec` 场景预设与本机宿主只读自检；② 评估新增轻量双端对测（被控端 `tongle listen --once` 临时开启 60s 自动退出），3 秒实测**隧道真实 DF-MTU 不分片上限（揪出组网套串流大包黑屏的 MTU 黑洞）+ 60fps 突发帧 UDP 抖动/丢包**，直接给出推荐码率与 MTU。
+  3. **社区「标准脱敏求助体检单」**：依托单文件零安装 + 默认隐私脱敏 + 单文件 HTML / Markdown 摘要导出，成为组网与串流社区排障求助标准件。
+
+### 4.3 请 Opus 严格审视并拍板的 4 个问题
+1. **定位与 MVP 裁剪**：上述竞品判断与三大抓手是否存在伪需求、遗漏竞品或过重设计？`v0.2` 首个里程碑应保留哪几项作为最小闭环、砍掉或延后哪几项？
+2. **双端探针技术与安全可行性**：若做 `tongle listen --once` 测隧道 DF-MTU 与突发帧抖动，在 Go 无 CGO 跨平台实现（macOS/Windows/Linux 下 DF 位设置或二分载荷探测）及安全边界（仅绑虚拟组网网卡 IP / 一次性短口令 / 60s 自动销毁 / 防反射放大）上有哪些硬坑与推荐设计？
+3. **写操作隔离与桌面形态裁决**：① 后续 `internal/change` 修复引擎是否应坚持 **Web UI 永久只读**（仅做 dry-run 对比预览 + 复制管理员 CLI 命令，不在 HTTP 端口暴露提权写接口）？② 鉴于当前 ~3.2 MB 单文件 `tongle ui` 已足够成熟，是否确认**放弃原 `v1.0` Wails 套壳计划**？
+4. **工程债与跨平台排期**：Windows 11 真机回归（验证 `v0.1.0` 新增双击直开 UI 与 `install.ps1`）、补齐 `platform_linux.go`（服务 Ubuntu / NAS / SteamOS）、以及前端 `app.js` 按 `Finding.ID` 维护英文翻译的同步机制，应如何排入 `v0.1.1` 与 `v0.2`？
 
 ---
 
