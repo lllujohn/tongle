@@ -81,6 +81,7 @@
       exportHtml: "导出网页",
       copyJson: "复制 JSON",
       footPrivacy: "默认只读 · 零遥测 · 所有探测均在本机回环完成",
+      footGithubAria: "访问作者 GitHub 主页 github.com/lllujohn",
       fixHeading: "建议处理步骤",
       copyConfig: "复制配置",
       copied: "已复制",
@@ -159,6 +160,7 @@
       exportHtml: "Export HTML",
       copyJson: "Copy JSON",
       footPrivacy: "Read-only by default · Zero telemetry · 100% local loopback execution",
+      footGithubAria: "Open author GitHub profile github.com/lllujohn",
       fixHeading: "Recommended Steps",
       copyConfig: "Copy Config",
       copied: "Copied",
@@ -425,6 +427,9 @@
 
     const motionBtn = document.getElementById("btn-motion");
     if (motionBtn) motionBtn.textContent = state.motionPaused ? t.resumeMeteor : t.pauseMeteor;
+
+    const ghLink = document.getElementById("foot-github");
+    if (ghLink) ghLink.setAttribute("aria-label", t.footGithubAria);
 
     syncThemeUI();
     syncEvidenceButtonState();

@@ -141,7 +141,7 @@ func newUICmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 				*exit = ExitError
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "通了可视化界面已启动：%s\n仅本机可访问（127.0.0.1），默认只读且零遥测。按 Ctrl+C 退出。\n", url)
+			fmt.Fprintf(cmd.OutOrStdout(), "通了可视化界面已启动：%s\n仅本机可访问（127.0.0.1），默认只读且零遥测。关闭本窗口或按 Ctrl+C 即可退出。\n", url)
 			if !noOpen {
 				if oerr := webui.OpenBrowser(url); oerr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "自动打开浏览器失败（请手动访问上方地址）：%v\n", oerr)

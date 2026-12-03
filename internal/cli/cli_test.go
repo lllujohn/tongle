@@ -228,3 +228,23 @@ func TestHTMLReportExportAndRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveLaunchArgs(t *testing.T) {
+	// Windows 资源管理器双击无参启动 -> 自动打开一体化 Web UI
+	got, autoUI := resolveLaunchArgs(nil, true)
+	if !autoUI || len(got) != 1 || got[0] != "ui" {
+		t.Fatalf("双击无参应自动进入 ui：got=%v autoUI=%v", got, autoUI)
+	}
+
+	// Windows 资源管理器带参启动 -> 尊重原参数
+	got, autoUI = resolveLaunchArgs([]string{"version"}, true)
+	if autoUI || len(got) != 1 || got[0] != "version" {
+		t.Fatalf("双击带参应保留原参数：got=%v autoUI=%v", got, autoUI)
+	}
+
+	// 终端无参调用 -> 保持 CLI diagnose 默认行为
+	got, autoUI = resolveLaunchArgs(nil, false)
+	if autoUI || len(got) != 0 {
+		t.Fatalf("终端无参不应自动进入 ui：got=%v autoUI=%v", got, autoUI)
+	}
+}

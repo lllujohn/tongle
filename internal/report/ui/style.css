@@ -1477,6 +1477,60 @@ body.scrolled-ledger .scroll-veil { opacity: 1; }
   object-fit: contain;
 }
 
+.foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.foot-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-slot);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.foot-github:hover {
+  border-color: var(--cobalt);
+  background: rgba(41, 116, 255, 0.12);
+  color: var(--ink);
+}
+
+.foot-github .gh-icon {
+  flex-shrink: 0;
+  opacity: 0.88;
+}
+
+.foot-github .gh-arrow {
+  font-size: 11px;
+  opacity: 0.72;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.foot-github:hover .gh-arrow {
+  transform: translate(1.5px, -1.5px);
+  opacity: 1;
+}
+
+.foot-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--hairline-strong);
+}
+
+.foot-meta {
+  color: var(--ink-3);
+}
+
 .toast {
   position: fixed;
   top: 70px;

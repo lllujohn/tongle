@@ -57,6 +57,9 @@ func TestWriteHTMLStandaloneAndXSSSafe(t *testing.T) {
 	if !strings.Contains(html, `"mode":"static"`) || !strings.Contains(html, `"redacted":true`) {
 		t.Error("缺少 static bootstrap 字段")
 	}
+	if !strings.Contains(html, `href="https://github.com/lllujohn"`) {
+		t.Error("页脚缺少作者 GitHub 主页外链")
+	}
 }
 
 func TestWriteLiveHTMLAndInvalidJSON(t *testing.T) {

@@ -43,8 +43,16 @@ jobs:
             local archive="tongle_${VERSION}_macos_${arch}.tar.gz"
             mkdir -p "$stage"
             CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/tongle" ./cmd/tongle
+            cat > "$stage/启动通了.command" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+xattr -d com.apple.quarantine "$DIR/tongle" 2>/dev/null || true
+exec "$DIR/tongle" ui
+EOF
+            chmod +x "$stage/启动通了.command"
             cp README.md LICENSE "$stage/"
-            tar -czf "release_dist/$archive" -C "$stage" tongle README.md LICENSE
+            tar -czf "release_dist/$archive" -C "$stage" tongle "启动通了.command" README.md LICENSE
             rm -rf "$stage"
           }
 
@@ -73,19 +81,25 @@ jobs:
           files: release_dist/*
           generate_release_notes: true
           body: |
-            ## 下载说明（单文件零依赖，下载解压即用）
+            ## 一步启动（单文件零依赖，解压即用）
 
-            | 你的设备 | 下载文件 |
-            | :--- | :--- |
-            | Windows 笔记本/台式机（绝大多数选这个） | `tongle_${{ github.ref_name }}_windows_amd64.zip` |
-            | Windows ARM（骁龙芯片笔记本） | `tongle_${{ github.ref_name }}_windows_arm64.zip` |
-            | Mac（M1 / M2 / M3 / M4 芯片） | `tongle_${{ github.ref_name }}_macos_arm64.tar.gz` |
-            | Mac（较老的 Intel 芯片） | `tongle_${{ github.ref_name }}_macos_amd64.tar.gz` |
+            | 你的设备 | 下载文件 | 使用方式 |
+            | :--- | :--- | :--- |
+            | Windows（绝大多数电脑选这个） | `tongle_${{ github.ref_name }}_windows_amd64.zip` | 解压后直接**双击 `tongle.exe`**，自动打开浏览器诊断台 |
+            | Windows ARM（骁龙芯片） | `tongle_${{ github.ref_name }}_windows_arm64.zip` | 解压后直接**双击 `tongle.exe`**，自动打开浏览器诊断台 |
+            | Mac（M1 / M2 / M3 / M4 芯片） | `tongle_${{ github.ref_name }}_macos_arm64.tar.gz` | 推荐终端一行安装，或解压后打开 `启动通了.command` |
+            | Mac（Intel 芯片） | `tongle_${{ github.ref_name }}_macos_amd64.tar.gz` | 推荐终端一行安装，或解压后打开 `启动通了.command` |
 
-            ### 首次运行提示
-            - **Windows**：解压后直接双击 `tongle.exe` 即可运行全身体检（跑完会自动停留等你按回车，不会闪退）。如果 SmartScreen 提示“Windows 已保护你的电脑”，点 **“更多信息 → 仍要运行”** 即可（也可用 `checksums.txt` 校验 SHA256）。
-            - **macOS**：解压后在终端运行 `./tongle diagnose --redact -v`。如果 macOS 提示“无法验证开发者 / 来自身份不明的开发者”，在解压目录运行一次：
+            ### 终端一行安装并启动（自动识别芯片 + SHA256 校验）
+            - **macOS**：
               ```bash
-              xattr -d com.apple.quarantine ./tongle
+              curl -fsSL https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.sh | sh -s -- --ui
               ```
-              然后再运行 `./tongle` 即可。
+            - **Windows (PowerShell)**：
+              ```powershell
+              irm https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.ps1 | iex; tongle ui
+              ```
+
+            ### 首次运行系统安全提示
+            - **Windows**：若 SmartScreen 提示“Windows 已保护你的电脑”，点 **更多信息 → 仍要运行**（可用 `checksums.txt` 校验 SHA256）。
+            - **macOS**：用上面的一行命令安装不会触发弹窗；若通过浏览器直接下载解压，右键 `启动通了.command` 选择 **打开** 即可（或先运行一次 `xattr -d com.apple.quarantine ./tongle ./启动通了.command`）。

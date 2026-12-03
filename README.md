@@ -1,104 +1,111 @@
 # 通了（tongle）
 
-> **“宿舍里明明连着同一个校园网，为什么我的 Mac / iPad 就是连不上 Windows 远程桌面？”**
+> **“同连校园网，为什么 Mac / iPad 就是连不上 Windows 远程桌面？”**
 >
-> **通了（`tongle`）** 是一个专为大学生打造的多设备互联**体检与本机安全配置工具**。单文件零依赖，支持 **macOS（Apple Silicon / Intel）** 与 **Windows 10/11**，用大白话告诉你**为什么连不上、问题出在哪一层、现在该怎么办**。
+> **通了（`tongle`）** 是一款专为高校多设备互联打造的**单文件零依赖网络诊断台**（支持 macOS 与 Windows）。打开即用，一站集成五层链路体检、同网段隔离实测、代理分流冲突定位与 Tailscale 延迟测速，直接给出排查结论与可复制配置。
 
 ---
 
-## 为什么做这个工具？
+## 一步启动（推荐可视化一体化界面）
 
-组网工具（Tailscale、ZeroTier、EasyTier）已经很多了，但学生在校园网里多设备互联时真正卡住的往往是这些“没人替你翻译”的坑：
+无需配置运行环境，无需记忆子命令——所有体检与实测能力都已集成在同一个本机浏览器界面中：
 
-- **校园 Wi-Fi 隔离与网关代答**：明明在同一网段，路由器却替对方回 ARP（Proxy ARP）把流量截下，局域网直连根本不通；
-- **代理软件与组网打架**：开了 Clash / Mihomo / sing-box 的 TUN 模式后，拆分路由（如 `64.0.0.0/2`）一把吃掉了 Tailscale 的 `100.64.0.0/10`，或者抢走了外层打洞流量导致死活绕香港中继；
-- **不知道当前是直连还是走中继**：感觉远程桌面一卡一卡，却不知道流量绕了半个地球；
-- **防火墙要么全堵死、要么 3389 裸奔**：Windows 在“公用网络”下全拦，网上教程教人“关防火墙”，结果把 3389 暴露给整个学校内网。
+### Windows（零命令）
+- **最简方式**：前往 [Releases](https://github.com/lllujohn/tongle/releases) 下载 `tongle_*_windows_amd64.zip`（骁龙 ARM 选 `arm64`），解压后直接**双击 `tongle.exe`**，程序会自动在浏览器打开可视化诊断台。
+- **或 PowerShell 一行安装并启动**：
+  ```powershell
+  irm https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.ps1 | iex; tongle ui
+  ```
 
-`tongle` 不重新造组网轮子，专门做组网前后的**听诊器**和**安全扳手**。
-
----
-
-## 四条铁律
-
-1. **默认只读**：v0.1 全部命令均为只读诊断；后续任何涉及本机修改的功能（v0.2 起）必须由用户显式加 `--apply` 参数，默认只预览将要改什么（dry-run）。
-2. **改之前先备份**：每次修改本机配置前先保存 JSON 快照，`restore` 命令可一键完整还原。
-3. **不碰学校的限制**：只做网络诊断与本机合规配置，**绝不提供**任何绕过校园网认证、计费或网络管控的功能与建议。
-4. **不收集任何数据**：无任何遥测或后台上报。加 `--redact` 参数可一键隐去报告中的 IP、MAC、用户名与专属域名，放心贴到论坛或 Issue 求助。
-
-> **联网透明说明**：运行 `diagnose` 时，为了检测 NAT 打洞难易度与 IPv6 连通性，程序会向公开 STUN 服务器（`stun.miwifi.com:3478`、`stun.chat.bilibili.com:3478`、`stun.qq.com:3478`、`stun.cloudflare.com:3478`）发送标准 STUN Binding 探测包，并向国内/教育网公共 IPv6 服务（`[2400:3200::1]:443`、`[2400:3200:baba::1]:443`、`[2402:f000:1:400::2]:443`）测试一次空 TCP 握手，不发送任何个人信息。
+### macOS（一行命令，自动识别 M 芯片 / Intel）
+- **最简方式**（终端复制粘贴，自动下载、校验 SHA256、安装并打开浏览器界面，无 Gatekeeper 拦截）：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.sh | sh -s -- --ui
+  ```
+- **或手动下载**：前往 [Releases](https://github.com/lllujohn/tongle/releases) 下载对应芯片压缩包，解压后打开其中的 **`启动通了.command`**。
 
 ---
 
-## 功能一览
+## 打开页面后做什么？
 
-### 第一版（v0.1 · 只读体检 · macOS + Windows）
+1. **自动完成全链路体检**：打开浏览器后自动在 1 秒内并发扫描 **L1 网卡出口与公网 IPv6 → L2 校园网关 → L3 代理 TUN 分流 → L4 NAT 穿透锥体 → L5 Tailscale 组网**，首页直接给出结论（支持顶部一键切换中文 / English、暗底 / 亮底）。
+2. **同一界面按需实测与修复**：
+   - 想验证宿舍/实验室两台设备是否被隔离？在实测台填入对方局域网 IP 点 **「测这台」**。
+   - 想确认 Tailscale 是直连还是绕香港中继？点 **「发包实测延迟」**。
+   - 发现 Clash / Mihomo / sing-box 接管了 `100.64.0.0/10`？直接点 **「复制配置」** 粘贴即可。
+3. **一键脱敏分享求助**：默认开启隐私脱敏（自动隐藏 IP、MAC、主机名），可一键 **「导出网页」**（生成单文件离线报告）或 **「复制 JSON」** 发到论坛/Issue 求助。
 
-| 命令 | 作用 | 核心判断依据 |
-| :--- | :--- | :--- |
-| `tongle` / `tongle diagnose` | 一键全身体检，输出中文大白话报告 | 网卡、默认网关、公网 IPv6 真连通、STUN 测 NAT 打洞难易与 UDP 通断、代理冲突、Tailscale 状态 |
-| `tongle peer <对方IP>` | 判断两台同网设备是不是被学校隔离了 | 无特权触发 ARP，比对**对方 MAC 是否等于网关 MAC（网关代答拦截）**，配合 TCP 常用端口探测区分“被拦 / 没开服务 / 防火墙挡” |
-| `tongle proxy-check` | 检查 Clash / sing-box 等代理会不会和组网冲突 | 向内核查询 `100.64.0.0/10` 及打洞公网端点的真实出口网卡，发现劫持直接生成可复制的排除配置 |
-| `tongle tailscale` (`ts`) | 查看每台设备是直连还是绕中继 | 解析 `tailscale status --json` 与 `--ping`，识别“同在校园网却绕香港中继”等异常 |
-| `tongle ui` | 启动本地浏览器可视化诊断界面 | 仅监听本机 `127.0.0.1`，动态 SVG 校园网链路拓扑图、一键脱敏切换、一键复制代理配置、内嵌 `peer` 隔离与 `ts --ping` 实测 |
+---
 
-常用全局参数：
-- `--redact`：隐藏 IP、MAC、主机路径，生成适合发帖求助的脱敏报告
+## 它解决哪些校园网高频问题？
+
+- **同网段设备隔离（Proxy ARP）**：连着同一个校园 Wi-Fi 却连不上，自动比对对端 MAC 与网关 MAC，一秒识别网关代答拦截。
+- **代理 TUN 与组网冲突**：查内核真实路由表，识别 Clash / Mihomo / sing-box 的拆分路由是否吞掉了 Tailscale 虚拟网段，并生成可复制排除配置。
+- **真假直连与 NAT 穿透判断**：多台公共 STUN 实测 UDP 出站与锥体类型，并结合 `tailscale status` / `--ping` 揪出“同校却绕远路中继”的瓶颈。
+- **公网 IPv6 真连通验证**：区分“仅分配了地址但出不去”与“公网 IPv6 真实可直连”。
+
+---
+
+## 四条安全与隐私原则
+
+1. **默认只读**：v0.1 全部检测均为只读诊断，不修改任何系统设置（后续 v0.2 涉及本机配置变更将默认 dry-run，显式 `--apply` 才执行且先自动备份）。
+2. **仅本机回环**：可视化服务严格绑定 `127.0.0.1` + 一次性随机令牌，局域网其他设备无法访问。
+3. **不碰校园网管控**：只做网络诊断与本机合规配置，不提供任何绕过校园认证或计费的功能。
+4. **零遥测与一键脱敏**：无任何数据上报或埋点；页面与 CLI 均支持 `--redact` 隐藏全部个人网络标识。
+
+<details>
+<summary>联网透明说明（点击展开查看探测目标清单）</summary>
+
+运行体检时，为准确判断 NAT 穿透类型与公网 IPv6 连通性，仅会发起以下只读探测，不附带任何个人信息：
+- 公共 STUN Binding 探测：`stun.miwifi.com:3478`、`stun.chat.bilibili.com:3478`、`stun.qq.com:3478`、`stun.cloudflare.com:3478`
+- 国内/教育网公共 IPv6 TCP 握手测试：`[2400:3200::1]:443`、`[2400:3200:baba::1]:443`、`[2402:f000:1:400::2]:443`
+
+</details>
+
+---
+
+## 命令行模式与源码运行
+
+习惯终端操作或脚本集成时，同一个单文件也支持完整 CLI 子命令：
+
+| 命令 | 作用 |
+| :--- | :--- |
+| `tongle ui` | 启动本地浏览器一体化诊断台（推荐，集成全部功能） |
+| `tongle` / `tongle diagnose` | 终端一键全身体检，输出大白话文本报告 |
+| `tongle peer <对方IP>` | 检测同网段两台设备是否被校园网二层隔离（支持 `--ports 3389,22`） |
+| `tongle proxy-check` | 检查代理软件 TUN 路由是否与 Tailscale 冲突 |
+| `tongle tailscale`（或 `tongle ts --ping`） | 查看各节点直连/中继状态并实测真实往返延迟 |
+
+<details>
+<summary>常用全局参数 & 从源码构建（Go 1.22+）</summary>
+
+**全局参数**：
+- `--redact`：隐藏 IP、MAC、主机名，适合发帖求助
 - `-v, --verbose`：显示每条结论底层的原始判断依据
-- `--json`：输出带 `schema_version` 的结构化 JSON（供程序或后续各校 Wiki 汇总使用）
-- `--html <文件>`：同步导出可离线打开的单文件交互式 HTML 报告（如 `tongle diagnose --redact --html report.html`）
+- `--html report.html`：同步导出可离线打开的单文件交互式 HTML 报告
+- `--json` / `-o <文件>`：输出带 `schema_version` 的结构化 JSON 或写入文件
 
-### 第二版预告（v0.2 · Windows 远程桌面安全配置）
-
-- `tongle rdp harden`：开启 RDP 与 NLA 身份验证，防火墙 3389 端口**仅放行 Tailscale 网卡上的 `100.64.0.0/10`**，杜绝校园网裸奔
-- `tongle rdp tune`：开启 AVC444 / 硬件编码与 60 帧上限，提升高分屏流畅度
-- `tongle rdp export`：生成适配 Mac / iPad Retina 屏幕的 `.rdp` 连接文件
-- `tongle rdp restore`：按备份 JSON 一键还原全部修改
-
----
-
-## 快速开始
-
-### 下载即用
-前往 Releases 下载对应系统的单文件压缩包：
-- **Windows**：直接双击 `tongle.exe` 即可运行全身体检（跑完会停留等待回车，不会闪退）；也可在 PowerShell 中运行 `.\tongle.exe peer 10.x.x.x`。
-- **macOS**：在终端运行 `./tongle` 或 `./tongle diagnose --redact`。
-
-### 从源码构建（Go 1.22+）
-
+**从源码运行**：
 ```bash
 git clone https://github.com/lllujohn/tongle.git
 cd tongle
 
-# 运行代码检查 + 全套单测 + 四平台交叉编译
-make check
+# 一键编译并打开可视化诊断台
+make ui
 
-# 本地直接运行脱敏体检
-go run ./cmd/tongle diagnose --redact -v
+# 或运行完整质量门禁（fmt + 跨平台 vet + 单测 + 四端静态编译）
+make check
 ```
+
+</details>
 
 ---
 
-## 路线图
+## 路线图与开发文档
 
 ```text
-v0.1 只读体检（Mac + Win） ──▶ v0.2 Windows RDP 加固/还原 ──▶ v0.3 各校实测数据汇总到 Wiki ──▶ v1.0 Wails 图形界面
+v0.1 只读体检 + 一体化 Web 诊断台（Mac + Win） ──▶ v0.2 Windows RDP 安全加固与一键还原 ──▶ v0.3 各校实测数据汇总 Wiki
 ```
 
----
-
-## 架构与多模型协作开发指南
-
-本项目采用**契约先行 + 纯函数判定**架构，所有平台命令解析与诊断规则均可离线单元测试：
-
-- [AGENTS.md](AGENTS.md)：执行工程师 / AI 编码模型必读开发红线
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：分层架构、数据流与契约文件说明
-- [docs/RULES.md](docs/RULES.md)：校园网诊断规则知识库（全部 `Finding ID` 与触发条件）
-- [docs/STYLE.md](docs/STYLE.md)：面向学生的中文大白话文案规范
-- [docs/tasks/INDEX.md](docs/tasks/INDEX.md)：`T01`–`T10` 模块化任务卡与一键派单提示词
-
----
-
-## 开源协议
-
-[MIT License](LICENSE)
+- [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [任务清单](docs/tasks/INDEX.md)
+- 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

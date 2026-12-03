@@ -92,12 +92,26 @@ func defaultDeps() runtimeDeps {
 // Execute 运行命令行，返回进程退出码。
 func Execute() int {
 	// Windows 双击运行时，cobra 默认会提示“请在 cmd 里运行”然后退出；
-	// 我们改为：直接执行体检，结束后等待回车再关窗口。
+	// 我们改为：无参双击直接启动一体化本地可视化界面并自动拉起浏览器，一步完成全部体检。
 	cobra.MousetrapHelpText = ""
 
-	exit := execute(os.Args[1:], defaultDeps())
-	pauseIfDoubleClicked()
+	fromExplorer := mousetrap.StartedByExplorer()
+	args, autoUI := resolveLaunchArgs(os.Args[1:], fromExplorer)
+	exit := execute(args, defaultDeps())
+	// 仅在命令行带参双击或 UI 启动失败时停留等待回车，避免正常关闭窗口时卡住，也避免报错一闪而过。
+	if fromExplorer && (!autoUI || exit != ExitOK) {
+		pauseForEnter()
+	}
 	return exit
+}
+
+// resolveLaunchArgs 在 Windows 资源管理器无参双击时自动切入可视化界面（ui），
+// 终端调用则保持命令行默认行为不变。
+func resolveLaunchArgs(rawArgs []string, startedByExplorer bool) ([]string, bool) {
+	if startedByExplorer && len(rawArgs) == 0 {
+		return []string{"ui"}, true
+	}
+	return rawArgs, false
 }
 
 func execute(args []string, deps runtimeDeps) int {
@@ -122,7 +136,8 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 		Long: `通了（tongle）帮你搞清楚：宿舍里的几台设备为什么连不上、该怎么办。
 
 默认只读，不修改任何系统设置，不收集任何数据。
-不带参数运行等同于 tongle diagnose。`,
+推荐使用 tongle ui 打开一体化可视化诊断台（Windows 双击默认直接打开）；
+终端不带参数运行等同于 tongle diagnose。`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -257,10 +272,7 @@ func defaultASCII() bool {
 	return runtime.GOOS == "windows" && os.Getenv("WT_SESSION") == ""
 }
 
-func pauseIfDoubleClicked() {
-	if !mousetrap.StartedByExplorer() {
-		return
-	}
+func pauseForEnter() {
 	fmt.Print("\n按回车键关闭窗口……")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }

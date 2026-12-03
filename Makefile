@@ -10,7 +10,7 @@ LDFLAGS := -s -w \
 	-X github.com/lllujohn/tongle/internal/version.Commit=$(COMMIT) \
 	-X github.com/lllujohn/tongle/internal/version.Date=$(DATE)
 
-.PHONY: all check fmt fmt-check vet test build cross clean
+.PHONY: all check fmt fmt-check vet test build ui cross clean
 
 all: check
 
@@ -38,6 +38,9 @@ test:
 build:
 	mkdir -p dist
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle ./cmd/tongle
+
+ui: build
+	./dist/tongle ui
 
 cross:
 	mkdir -p dist
