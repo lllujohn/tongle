@@ -58,7 +58,7 @@ func testDeps(stdout, stderr *bytes.Buffer, diagFindings, peerFindings []finding
 			return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.not_installed", finding.Skip, "未安装")}}
 		},
 		redactBytes: func(b []byte, extraHosts []string) []byte {
-			return redact.New(extraHosts...).Bytes(b)
+			return redact.New().WithTrustedHostnames(extraHosts...).Bytes(b)
 		},
 	}
 }
@@ -160,8 +160,9 @@ func TestRedactTailscaleDeviceNames(t *testing.T) {
 		finding.New("tailscale.peer_direct", finding.OK, "desktop-463i93p (windows)：IPv6 直连").
 			WithEvidence("peer", "desktop-463i93p"),
 		finding.New("tailscale.peer_idle", finding.Info, "1 台在线设备暂无流量").
-			WithDetail("空闲设备：johns-ipad (iOS)").
-			WithEvidence("idle_peer", "johns-ipad"),
+			WithDetail("空闲设备：johns-ipad (iOS)、bob (macOS)").
+			WithEvidence("idle_peer", "johns-ipad").
+			WithEvidence("idle_peer", "bob"),
 		finding.New("tailscale.peer_offline", finding.Info, "离线设备 1 台：iphone-15-pro-max (iOS)").
 			WithEvidence("offline_peer", "iphone-15-pro-max"),
 	}
@@ -177,7 +178,7 @@ func TestRedactTailscaleDeviceNames(t *testing.T) {
 			t.Fatalf("json=%v code=%d stderr=%s", jsonFlag, code, errBuf.String())
 		}
 		text := out.String()
-		for _, leaked := range []string{"johns-macbook-pro", "desktop-463i93p", "johns-ipad", "iphone-15-pro-max"} {
+		for _, leaked := range []string{"johns-macbook-pro", "desktop-463i93p", "johns-ipad", "iphone-15-pro-max", "bob"} {
 			if strings.Contains(text, leaked) {
 				t.Errorf("json=%v --redact 泄露了设备名 %q：\n%s", jsonFlag, leaked, text)
 			}

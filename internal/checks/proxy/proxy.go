@@ -350,10 +350,20 @@ func Analyze(f Facts) []finding.Finding {
 		}
 	}
 	switch {
-	case defaultViaProxy:
+	case defaultViaProxy && !f.AllOnlineDirect:
 		fnd := finding.New("proxy.endpoint_via_tun", finding.Warn,
 			fmt.Sprintf("系统默认路由已指向代理 TUN（%s），Tailscale 外层打洞流量会走代理", defaultProxyLabel)).
 			WithDetail("即使排除了 100.64.0.0/10 虚拟网段，因为当前默认出口就是代理网卡 %s，Tailscale 底层发出的 P2P 打洞包还是会进代理被转手，容易打洞失败退化走中继。", defaultProxyLabel).
+			WithFix(endpointViaTUNFix()...).
+			WithEvidence("default_route_iface", f.Default4.Iface)
+		for _, e := range epHijacked {
+			fnd = fnd.WithEvidence("endpoint_route."+e.Target.String(), fmt.Sprintf("iface=%s dst=%s", e.Route.Iface, nonZeroPrefix(e.Route.Dst)))
+		}
+		out = append(out, fnd)
+	case defaultViaProxy:
+		fnd := finding.New("proxy.endpoint_via_tun", finding.Info,
+			fmt.Sprintf("系统默认路由指向代理 TUN（%s），但当前在线设备均已直连，暂不影响", defaultProxyLabel)).
+			WithDetail("当前系统默认出口是代理网卡 %s，按理外层打洞流量可能受影响，但目前所有在线 Tailscale 设备均已成功直连。只有当后续出现走中继时，才需要按下面步骤处理。", defaultProxyLabel).
 			WithFix(endpointViaTUNFix()...).
 			WithEvidence("default_route_iface", f.Default4.Iface)
 		for _, e := range epHijacked {

@@ -13,6 +13,8 @@ func TestString(t *testing.T) {
 		"对方 192.168.1.23":                        "对方 192.168.x.x",
 		"公网 114.214.1.2:41641":                   "公网 <公网IPv4>:41641",
 		"公网汇聚路由 112.0.0.0/5":                     "公网汇聚路由 112.0.0.0/5",
+		"公网聚合路由 96.0.0.0/6":                      "公网聚合路由 96.0.0.0/6",
+		"高校独立段 114.212.0.0/16":                   "高校独立段 <公网IPv4>/16",
 		"公网小段 114.214.1.0/24":                    "公网小段 <公网IPv4>/24",
 		"Tailscale 100.101.1.2":                  "Tailscale 100.x.x.x",
 		"MagicDNS 100.100.100.100":               "MagicDNS 100.100.100.100",
@@ -111,5 +113,40 @@ func TestRedactorHostnamesAndJSONValidity(t *testing.T) {
 	}
 	if string(redacted2) != string(redacted) {
 		t.Errorf("Redactor.Bytes 不幂等：\n%s\nvs\n%s", redacted2, redacted)
+	}
+}
+
+func TestTrustedHostnamesAndJSONKeyProtection(t *testing.T) {
+	payload := map[string]any{
+		"tool":       "tongle",
+		"title":      "诊断结果：bob 已直连",
+		"status":     "online",
+		"self_name":  "bob",
+		"peer":       "name",
+		"check_id":   "tailscale.peer_direct",
+		"elapsed_ms": 12,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New("name", "title").WithTrustedHostnames("name", "title", "status", "tongle", "bob")
+	redacted := r.Bytes(raw)
+
+	var decoded map[string]any
+	if err := json.Unmarshal(redacted, &decoded); err != nil {
+		t.Fatalf("脱敏后 JSON 无法解析：%v\n%s", err, redacted)
+	}
+	if decoded["tool"] != "tongle" || decoded["status"] != "online" || decoded["peer"] != "name" {
+		t.Errorf("常见关键字或 JSON 字段名不应被脱敏误伤：%v", decoded)
+	}
+	if decoded["self_name"] != "<主机名>" {
+		t.Errorf("可信 3 字母设备名 bob 应被脱敏，实际：%v", decoded["self_name"])
+	}
+	if decoded["title"] != "诊断结果：<主机名> 已直连" {
+		t.Errorf("正文里的 3 字母设备名 bob 应被脱敏，实际：%v", decoded["title"])
+	}
+	if string(r.Bytes(redacted)) != string(redacted) {
+		t.Errorf("WithTrustedHostnames 二次脱敏不幂等：\n%s", r.Bytes(redacted))
 	}
 }

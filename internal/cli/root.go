@@ -83,7 +83,7 @@ func defaultDeps() runtimeDeps {
 		proxyCheck: func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
 		tsCheck:    func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
 		redactBytes: func(b []byte, extraHosts []string) []byte {
-			return redactor.WithHostnames(extraHosts...).Bytes(b)
+			return redactor.WithTrustedHostnames(extraHosts...).Bytes(b)
 		},
 	}
 }
@@ -177,7 +177,7 @@ func run(cmd *cobra.Command, g *globalFlags, deps runtimeDeps, name string, chec
 		if deps.redactBytes != nil {
 			out = deps.redactBytes(out, extraHosts)
 		} else {
-			out = redact.New(extraHosts...).Bytes(out)
+			out = (&redact.Redactor{}).WithTrustedHostnames(extraHosts...).Bytes(out)
 		}
 	}
 	_, _ = cmd.OutOrStdout().Write(out)

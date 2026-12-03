@@ -95,12 +95,20 @@ func TestAnalyzeEndpointViaTUNAndMagicDNSFakeIP(t *testing.T) {
 		t.Error("magicdns_fakeip 修复建议应包含 +.ts.net")
 	}
 
-	// 默认路由本身指向代理 TUN → 应报 Warn
+	// 默认路由本身指向代理 TUN（且未全部直连）→ 应报 Warn
 	fDefaultTUN := f
 	fDefaultTUN.Default4 = platform.Route{Dst: pfx("0.0.0.0/0"), Iface: "utun1024"}
 	gotWarn := ids(Analyze(fDefaultTUN))
 	if gotWarn["proxy.endpoint_via_tun"].Severity != finding.Warn {
 		t.Errorf("默认路由走 utun1024 时应报 Warn：%v", gotWarn)
+	}
+
+	// 默认路由本身指向代理 TUN，但所有在线设备都已直连 → 降级为 Info
+	fDefaultTUNAllDirect := fDefaultTUN
+	fDefaultTUNAllDirect.AllOnlineDirect = true
+	gotDefaultInfo := ids(Analyze(fDefaultTUNAllDirect))
+	if gotDefaultInfo["proxy.endpoint_via_tun"].Severity != finding.Info {
+		t.Errorf("默认路由走 utun1024 但所有在线设备已直连时应降级为 Info：%v", gotDefaultInfo)
 	}
 
 	// 默认路由在 en0 且所有在线设备都已直连 → 不误报 endpoint_via_tun

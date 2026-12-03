@@ -65,6 +65,7 @@ var preserveExact = map[string]bool{
 }
 
 var commonIgnoreHosts = map[string]bool{
+	// 操作系统与设备泛称
 	"localhost": true,
 	"mac":       true,
 	"win":       true,
@@ -77,35 +78,99 @@ var commonIgnoreHosts = map[string]bool{
 	"macos":     true,
 	"ios":       true,
 	"android":   true,
-	"default":   true,
-	"unknown":   true,
-	"net":       true,
-	"home":      true,
-	"work":      true,
-	"dev":       true,
-	"lab":       true,
-	"test":      true,
-	"info":      true,
-	"warn":      true,
-	"fail":      true,
-	"skip":      true,
-	"peer":      true,
-	"proxy":     true,
-	"tailscale": true,
-	"direct":    true,
-	"relay":     true,
-	"host":      true,
-	"node":      true,
-	"user":      true,
-	"admin":     true,
-	"server":    true,
-	"client":    true,
-	"router":    true,
-	"gateway":   true,
-	"self":      true,
-	"online":    true,
-	"offline":   true,
-	"<主机名>":     true,
+	// 通用英文词与环境名
+	"default": true,
+	"unknown": true,
+	"net":     true,
+	"home":    true,
+	"work":    true,
+	"dev":     true,
+	"lab":     true,
+	"test":    true,
+	"host":    true,
+	"node":    true,
+	"user":    true,
+	"admin":   true,
+	"server":  true,
+	"client":  true,
+	"router":  true,
+	"gateway": true,
+	"self":    true,
+	"online":  true,
+	"offline": true,
+	"ok":      true,
+	"via":     true,
+	"out":     true,
+	"nil":     true,
+	"err":     true,
+	"msg":     true,
+	"log":     true,
+	// 工具、命令与报告关键字 / JSON 字段名
+	"tongle":         true,
+	"diagnose":       true,
+	"netinfo":        true,
+	"nat":            true,
+	"peer":           true,
+	"proxy":          true,
+	"tailscale":      true,
+	"direct":         true,
+	"relay":          true,
+	"health":         true,
+	"ports":          true,
+	"info":           true,
+	"warn":           true,
+	"fail":           true,
+	"skip":           true,
+	"schema_version": true,
+	"tool":           true,
+	"version":        true,
+	"arch":           true,
+	"command":        true,
+	"started_at":     true,
+	"sections":       true,
+	"summary":        true,
+	"check_id":       true,
+	"title":          true,
+	"findings":       true,
+	"elapsed_ms":     true,
+	"severity":       true,
+	"detail":         true,
+	"fix":            true,
+	"evidence":       true,
+	"key":            true,
+	"value":          true,
+	"name":           true,
+	"status":         true,
+	// 常见 3~4 字母网络与协议缩写
+	"dns":   true,
+	"udp":   true,
+	"tcp":   true,
+	"lan":   true,
+	"wan":   true,
+	"tun":   true,
+	"arp":   true,
+	"ssh":   true,
+	"rdp":   true,
+	"vpn":   true,
+	"tls":   true,
+	"ssl":   true,
+	"url":   true,
+	"api":   true,
+	"cli":   true,
+	"isp":   true,
+	"derp":  true,
+	"stun":  true,
+	"ipv4":  true,
+	"ipv6":  true,
+	"http":  true,
+	"https": true,
+	"json":  true,
+	"dst":   true,
+	"src":   true,
+	"rtt":   true,
+	"ttl":   true,
+	"mtu":   true,
+	"<主机名>": true,
 }
 
 var defaultRedactor = &Redactor{}
@@ -121,8 +186,18 @@ func New(hostnames ...string) *Redactor {
 }
 
 // WithHostnames 返回追加了主机名脱敏规则的新 Redactor。
-// 会忽略过短（<3 字符或 <4 位纯字母）、常见通用词或报告关键字，并采用整词边界匹配。
+// 适用于 os.Hostname() 等系统来源：忽略 <3 字符或 <4 位纯 ASCII 字母、常见通用词与报告关键字，采用整词边界匹配。
 func (r *Redactor) WithHostnames(names ...string) *Redactor {
+	return r.withHostnames(names, false)
+}
+
+// WithTrustedHostnames 返回追加了可信设备名脱敏规则的新 Redactor。
+// 适用于 Tailscale Evidence 收集的设备名：仍忽略 <3 字符及常见通用词/JSON 键名，但允许脱敏 3 字母英文设备名（如 "bob"）。
+func (r *Redactor) WithTrustedHostnames(names ...string) *Redactor {
+	return r.withHostnames(names, true)
+}
+
+func (r *Redactor) withHostnames(names []string, allowShortASCII bool) *Redactor {
 	var valid []string
 	seen := make(map[string]bool)
 	for _, raw := range names {
@@ -130,7 +205,7 @@ func (r *Redactor) WithHostnames(names ...string) *Redactor {
 		if h == "" || utf8.RuneCountInString(h) < 3 {
 			continue
 		}
-		if len(h) < 4 && isPureASCIILetters(h) {
+		if !allowShortASCII && len(h) < 4 && isPureASCIILetters(h) {
 			continue
 		}
 		lh := strings.ToLower(h)
@@ -147,7 +222,7 @@ func (r *Redactor) WithHostnames(names ...string) *Redactor {
 		hostnames: append([]*regexp.Regexp(nil), r.hostnames...),
 	}
 	for _, h := range valid {
-		re, err := regexp.Compile(`(?i)(^|[^A-Za-z0-9-])` + regexp.QuoteMeta(h) + `($|[^A-Za-z0-9-])`)
+		re, err := regexp.Compile(`(?i)(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(h) + `($|[^A-Za-z0-9_-])`)
 		if err == nil {
 			out.hostnames = append(out.hostnames, re)
 		}
@@ -298,8 +373,8 @@ func ipv4(m string) string {
 		}
 		return itoa(b[0]) + ".x.x.x" + cidrSuffix
 	default:
-		// 保留公网大块聚合路由前缀（如 112.0.0.0/5、96.0.0.0/6），便于诊断路由命中网段
-		if hasPrefix && prefix.Addr() == prefix.Masked().Addr() && prefix.Bits() <= 16 {
+		// 仅保留 /8 及更大块的公网超网汇总前缀（如 112.0.0.0/5、96.0.0.0/6），避免 /16 高校公网段暴露学校信息
+		if hasPrefix && prefix.Addr() == prefix.Masked().Addr() && prefix.Bits() <= 8 {
 			return m
 		}
 		return "<公网IPv4>" + cidrSuffix

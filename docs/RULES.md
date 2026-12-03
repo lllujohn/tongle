@@ -51,7 +51,7 @@
 | `peer.target_is_gateway` | Info | 目标就是网关 | 提示输入的是路由器地址 | 已实现 |
 | `peer.not_same_subnet` | Info | 目标不在任何物理网卡的网段内 | 跨网段（学校可能按楼/按 Wi-Fi 分了网段），ARP 判断不适用，只做 TCP | 已实现 |
 | `peer.route_via_tunnel` | Warn | `RouteTo(目标)` 出口是代理 TUN | 发往对方的流量被代理软件接管了：在代理软件里开启"绕过局域网"或把校园网段加入排除列表 | 已实现 |
-| `peer.proxy_arp` | **Fail** | 邻居表中目标 MAC == 网关 MAC，且目标 ≠ 网关 | **网关在代答 ARP，二层被隔离**（实测案例：`40:73:4d:1b:0:2`）。局域网直连不可能，用 Tailscale 等组网工具 | 已实现 |
+| `peer.proxy_arp` | **Fail** / Warn | 邻居表中目标 MAC == 网关 MAC，且目标 ≠ 网关（若端口仍可达则降级为 Warn） | **网关在代答 ARP，二层被隔离**（实测案例：`40:73:4d:1b:0:2`）。端口全被拦时局域网直连不可行，建议用 Tailscale；部分端口可达时提示三层仍放行 | 已实现 |
 | `peer.arp_incomplete` | Fail | 邻居表无条目或 incomplete | 对方不在线、不在同一网络，或 AP 隔离直接丢弃了 ARP；请确认对方开机且连的是同一个 Wi-Fi，再从对方设备反向测一次 | 已实现 |
 | `peer.l2_ok` | OK | 拿到与网关不同的有效 MAC | 局域网里能找到对方 | 已实现 |
 | `peer.port_open` | OK | TCP 握手成功 | 列出开放端口及对应服务（3389 远程桌面…） | 已实现 |
@@ -69,7 +69,7 @@
 | `proxy.tun_detected` | Info | 发现代理 TUN | 列出网卡名和判据 | 已实现 |
 | `proxy.ts_route_ok` | OK | 所有 Tailscale 目标的 `RouteTo` 出口都是 Tailscale 网卡 | — | 已实现 |
 | `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 已实现 |
-| `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 时为 **Warn**；默认路由正常但拆分路由把对端公网地址或公网探测导向代理 TUN（且未全部直连）时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
+| `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |

@@ -72,6 +72,29 @@ func TestAnalyzeProxyARPRealCase(t *testing.T) {
 	}
 }
 
+func TestAnalyzeProxyARPWithOpenPortDowngradesToWarn(t *testing.T) {
+	f := Facts{
+		Target:       netip.MustParseAddr("10.20.1.88"),
+		Ifaces:       campusIfaces(),
+		DefaultRoute: platform.Route{Iface: "en0", Gateway: netip.MustParseAddr("10.20.0.1")},
+		RouteTo:      platform.Route{Iface: "en0"},
+		TargetNeigh:  platform.Neighbor{IP: netip.MustParseAddr("10.20.1.88"), MAC: mustMAC("40:73:4d:1b:0:2"), State: platform.NeighReachable},
+		GatewayNeigh: platform.Neighbor{IP: netip.MustParseAddr("10.20.0.1"), MAC: mustMAC("40-73-4D-1B-00-02"), State: platform.NeighReachable},
+		Ports:        []PortResult{{Port: 3389, State: PortOpen, RTT: 4 * time.Millisecond}},
+	}
+	got := ids(Analyze(Config{}, f))
+	pa, ok := got["peer.proxy_arp"]
+	if !ok || pa.Severity != finding.Warn {
+		t.Fatalf("Proxy ARP 但有开放端口时应降级为 Warn：%v", got)
+	}
+	if strings.Contains(pa.Detail, "局域网直连行不通") {
+		t.Errorf("降级后的 Detail 不应包含矛盾表述：%s", pa.Detail)
+	}
+	if got["peer.port_open"].Severity != finding.OK {
+		t.Errorf("开放端口仍应报 port_open(OK)：%v", got)
+	}
+}
+
 func TestAnalyzeCrossSubnetNoFalseProxyARP(t *testing.T) {
 	// 跨网段正常走网关，绝不能误报 peer.proxy_arp
 	f := Facts{

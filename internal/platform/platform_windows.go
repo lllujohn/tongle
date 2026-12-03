@@ -40,13 +40,15 @@ func (w *windows) Interfaces(ctx context.Context) ([]Interface, error) {
 		return nil, err
 	}
 	const script = "Get-NetAdapter -IncludeHidden | Select-Object InterfaceIndex, Name, InterfaceDescription, @{N='MediaType';E={$_.MediaType.ToString()}}, @{N='PhysicalMediaType';E={$_.PhysicalMediaType.ToString()}} | ConvertTo-Json -Compress"
+	enriched := false
 	res, rerr := sysexec.PowerShell(ctx, w.exec, script)
 	if rerr == nil && res.OK() {
 		if adapters, perr := parseWinAdapters(res.Stdout); perr == nil {
 			ifs = mergeWinAdapters(ifs, adapters)
+			enriched = true
 		}
 	}
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && enriched {
 		w.ifCached = append([]Interface(nil), ifs...)
 		w.ifReady = true
 	}
