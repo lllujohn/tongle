@@ -42,7 +42,7 @@ tongle/
 │   ├── STYLE.md                  文案规范
 │   ├── ROADMAP.md                路线图 + v0.2 设计
 │   └── tasks/                    任务卡 + 变更申请
-├── scripts/                      真机数据采集脚本（生成 fixtures 原料）
+├── scripts/                      一键安装脚本（install.sh / install.ps1）与真机数据采集脚本（生成 fixtures 原料）
 ├── AGENTS.md                     执行模型总规则
 └── Makefile
 ```
@@ -114,4 +114,4 @@ func Analyze(f Facts) []finding.Finding { ... } // 纯函数：所有判断逻�
 | Tailscale 读 `status --json` 而不是文本 | 文本格式随版本变化；JSON 字段稳定 |
 | Windows 用 PowerShell + JSON | 中文系统的命令输出是本地化文字 |
 | 不用 emoji 时自动降级为 `[OK]` | 老式 conhost 显示不了 emoji |
-| 双击运行时直接体检并等待回车 | 学生最常见的用法就是下载后双击；cobra 默认会拒绝双击运行 |
+| Windows 无参双击时自动启动一体化本地 Web UI 并拉起浏览器（终端运行保持 CLI 体检） | 学生下载解压后最常见动作是直接双击 `tongle.exe`；cobra 默认会拦截双击运行，因此直接接管为一站式浏览器诊断台 |
