@@ -43,7 +43,7 @@ func TestWriteHTMLStandaloneAndXSSSafe(t *testing.T) {
 	if !strings.HasPrefix(html, "<!DOCTYPE html>") {
 		t.Error("输出的 HTML 缺少 DOCTYPE")
 	}
-	for _, marker := range []string{"/*__TONGLE_STYLE__*/", "/*__TONGLE_BOOTSTRAP__*/"} {
+	for _, marker := range []string{"/*__TONGLE_STYLE__*/", "/*__TONGLE_BOOTSTRAP__*/", "__TONGLE_LOGO_URI__"} {
 		if strings.Contains(html, marker) {
 			t.Errorf("HTML 中残留未替换占位符 %q", marker)
 		}

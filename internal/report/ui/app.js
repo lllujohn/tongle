@@ -26,14 +26,13 @@
     busy: false,
     userPinnedTheme: false,
     motionPaused: mqlReduced ? mqlReduced.matches : false,
-    pointer: { x: -999, y: -999, active: false },
+    pointer: { x: -999, y: -999, vx: 0, vy: 0, active: false },
   };
 
   document.body.setAttribute("data-mode", state.mode);
 
   const OS_LABELS = { darwin: "macOS", windows: "Windows", linux: "Linux" };
 
-  // 全站严格统一三态语义符号系统（通路 ■/□ · 提醒 ▲ · 阻塞 ✕ · 跳过 –）
   const MARKS = {
     ok: { ch: "■", cls: "mark-ok", word: "通路正常" },
     info: { ch: "□", cls: "mark-info", word: "状态信息" },
@@ -42,7 +41,6 @@
     skip: { ch: "–", cls: "mark-skip", word: "已跳过" },
   };
 
-  // 全站统一协议层顺序与编号（L1 -> L5）
   const CHECK_META = {
     netinfo: { order: 1, tag: "L1", layerIdx: 0 },
     peer: { order: 2, tag: "L2", layerIdx: 1 },
@@ -75,6 +73,18 @@
       used += w;
     }
     return s;
+  }
+
+  function setRollButtonText(btn, text) {
+    if (!btn) return;
+    const roll = btn.querySelector(".roll-label");
+    if (roll) {
+      roll.setAttribute("data-text", text);
+      const inner = roll.querySelector("span");
+      if (inner) inner.textContent = text;
+    } else {
+      btn.textContent = text;
+    }
   }
 
   let toastTimer = null;
@@ -115,7 +125,7 @@
   const SCRAMBLE_GLYPHS = ":/-+<>[]#=*~01";
   const scrambleTimers = new WeakMap();
 
-  function setScrambledText(el, finalText) {
+  function setScrambledText(el, finalText, frames = 16) {
     if (!el) return;
     const target = String(finalText == null ? "" : finalText);
     const prevTimer = scrambleTimers.get(el);
@@ -127,12 +137,11 @@
     }
 
     const chars = Array.from(target);
-    const totalFrames = 16;
     let frame = 0;
 
     function tick() {
       frame++;
-      const settledCount = Math.floor((frame / totalFrames) * chars.length);
+      const settledCount = Math.floor((frame / frames) * chars.length);
       let out = "";
       for (let i = 0; i < chars.length; i++) {
         if (i < settledCount || chars[i] === " ") {
@@ -142,7 +151,7 @@
         }
       }
       el.textContent = out;
-      if (frame < totalFrames) {
+      if (frame < frames) {
         scrambleTimers.set(el, requestAnimationFrame(tick));
       } else {
         el.textContent = target;
@@ -287,7 +296,6 @@
       lead = "基础连通正常；若远程桌面偶发卡顿或无法直连，请查看下方标黄提醒层。";
     }
 
-    // L1: 物理出口
     const l0 = {
       code: "L1",
       name: "物理出口",
@@ -318,7 +326,6 @@
       l0.metricSub = v6;
     }
 
-    // L2: 校园网关与二层交换
     const l1 = {
       code: "L2",
       name: "校园网关",
@@ -352,12 +359,10 @@
       l1.summary = map["peer.arp_incomplete"][0].title;
     }
 
-    // L1–L2 合并通栏副文（保持四色栏与五层栈严格映射）
     const uplinkSev = (l0.sev === "fail" || l1.sev === "fail") ? "fail" : (l0.sev === "warn" || l1.sev === "warn") ? "warn" : l0.sev;
     const uplinkVal = l1.sev === "fail" ? l1.name : l0.metricVal;
     const uplinkSub = `${l0.metricSub} · ${l1.sub}`;
 
-    // L3: 代理与路由分流
     const l2 = {
       code: "L3",
       name: "代理分流",
@@ -407,7 +412,6 @@
       bypass = { active: true, sev: "ok", tag: "100.64 BYPASS OK" };
     }
 
-    // L4: NAT 传输锥体（严格归属传输边界层，不混入二层概念）
     const l3 = {
       code: "L4",
       name: "NAT 锥体",
@@ -438,7 +442,6 @@
       l3.metricVal = "UDP 可通行"; l3.metricSub = "仅单台 STUN 返回，未比对端口规律";
     }
 
-    // L5: Tailscale 组网层
     const l4 = {
       code: "L5",
       name: "Tailscale",
@@ -484,8 +487,6 @@
     }
 
     const layers = [l0, l1, l2, l3, l4];
-
-    // 自动寻找最需要用户关注的协议层（优先 fail -> warn -> 最高活跃层 L5/L1）
     let priorityIdx = layers.findIndex((x) => x.sev === "fail");
     if (priorityIdx < 0) priorityIdx = layers.findIndex((x) => x.sev === "warn");
     if (priorityIdx < 0) priorityIdx = l4.sev === "ok" ? 4 : 0;
@@ -503,18 +504,24 @@
   }
 
   // =========================================================================
-  // 第一幕背景：60fps 同心数学脉冲刻度场 + 胶片微噪点（#tick-canvas）
+  // 第一幕背景：无轨迹深空流星尾画布 + 鼠标交互微流星（#meteor-canvas）
   // =========================================================================
-  const tickCanvas = document.getElementById("tick-canvas");
+  const meteorCanvas = document.getElementById("meteor-canvas");
   const heroStage = document.querySelector(".hero-stage");
-  const tctx = tickCanvas ? tickCanvas.getContext("2d") : null;
-  let tw = 0;
-  let th = 0;
+  const isoChamber = document.getElementById("iso-chamber");
+  const mctx = meteorCanvas ? meteorCanvas.getContext("2d") : null;
+  let mw = 0;
+  let mh = 0;
   let grainPattern = null;
-  let tickNodes = [];
+  let meteors = [];
+  let sparkMeteors = [];
+  let lastFrameTs = 0;
+
+  // 3D 视差阻尼状态
+  const tilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
 
   function buildGrainPattern() {
-    if (!tctx) return;
+    if (!mctx) return;
     const off = document.createElement("canvas");
     off.width = 88;
     off.height = 88;
@@ -529,129 +536,349 @@
       d[i] = v;
       d[i + 1] = v;
       d[i + 2] = v;
-      d[i + 3] = 8;
+      d[i + 3] = 7;
     }
     octx.putImageData(img, 0, 0);
-    grainPattern = tctx.createPattern(off, "repeat");
+    grainPattern = mctx.createPattern(off, "repeat");
   }
 
-  function layoutTickField() {
-    if (!tickCanvas || !heroStage || !tctx) return;
-    const rect = heroStage.getBoundingClientRect();
-    tw = Math.max(320, Math.round(rect.width));
-    th = Math.max(420, Math.round(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    tickCanvas.width = Math.round(tw * dpr);
-    tickCanvas.height = Math.round(th * dpr);
-    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (!grainPattern) buildGrainPattern();
+  // 生成一颗无预显轨道、带指数收窄彗尾的流星
+  function spawnMeteor(tier, initialSpread = false) {
+    // 统一优雅天顶倾角（右上 -> 左下，约 153°~159°，平行秩序感且绝不杂乱）
+    const angle = (155 + (Math.random() - 0.5) * 5) * (Math.PI / 180);
+    const ux = Math.cos(angle); // < 0
+    const uy = Math.sin(angle); // > 0
 
-    tickNodes = [];
-    const ox = tw * 1.12;
-    const oy = th * 0.5;
-    const rMin = tw * 0.22;
-    const rMax = Math.hypot(tw * 1.2, th * 0.9);
-    const ringStep = 46;
-
-    for (let r = rMin; r <= rMax; r += ringStep) {
-      const dTheta = 29 / r;
-      const maxAngle = Math.atan2(th * 0.78, tw * 0.35);
-      for (let ang = Math.PI - maxAngle; ang <= Math.PI + maxAngle; ang += dTheta) {
-        const x = ox + Math.cos(ang) * r;
-        const y = oy + Math.sin(ang) * r;
-        if (x < -10 || x > tw + 10 || y < 14 || y > th - 14) continue;
-        tickNodes.push({ x, y, r, phase: r * 0.012 + ang * 3.1 });
-      }
+    let speed, tailLen, headRadius, alpha, tone;
+    if (tier === "hero") {
+      speed = 540 + Math.random() * 180;
+      tailLen = 250 + Math.random() * 110;
+      headRadius = 1.65;
+      alpha = 0.92;
+      tone = "cobalt";
+    } else if (tier === "mid") {
+      speed = 360 + Math.random() * 130;
+      tailLen = 150 + Math.random() * 75;
+      headRadius = 1.25;
+      alpha = 0.68;
+      tone = Math.random() < 0.22 ? "state" : "cobalt";
+    } else {
+      speed = 220 + Math.random() * 90;
+      tailLen = 85 + Math.random() * 50;
+      headRadius = 0.9;
+      alpha = 0.38;
+      tone = "ice";
     }
-    drawTickFrame(0);
+
+    let x, y, delay;
+    if (initialSpread) {
+      x = mw * (0.12 + Math.random() * 0.92);
+      y = mh * (0.06 + Math.random() * 0.78);
+      delay = 0;
+    } else {
+      // 从画布上方或右侧边缘外悄然划入
+      if (Math.random() < 0.65) {
+        x = mw * (0.2 + Math.random() * 0.95);
+        y = -30 - Math.random() * 120;
+      } else {
+        x = mw + 30 + Math.random() * 120;
+        y = mh * (Math.random() * 0.62);
+      }
+      delay = tier === "hero" ? Math.random() * 2.4 : Math.random() * 1.1;
+    }
+
+    return { x, y, ux, uy, speed, tailLen, headRadius, alpha, tone, tier, delay };
   }
 
-  function drawTickFrame(now) {
-    if (!tctx || tw === 0 || th === 0) return;
-    const t = state.motionPaused ? 1.4 : now * 0.001;
-    tctx.clearRect(0, 0, tw, th);
+  function seedMeteorField() {
+    meteors = [
+      spawnMeteor("hero", true),
+      spawnMeteor("hero", false),
+      spawnMeteor("mid", true),
+      spawnMeteor("mid", true),
+      spawnMeteor("mid", false),
+      spawnMeteor("mid", false),
+      spawnMeteor("far", true),
+      spawnMeteor("far", true),
+      spawnMeteor("far", true),
+      spawnMeteor("far", false),
+      spawnMeteor("far", false),
+    ];
+  }
 
-    // 严格遵守三态语义色：电蓝 / 琥珀 / 朱砂红（不混入杂色）
+  function layoutMeteorStage() {
+    if (!meteorCanvas || !heroStage || !mctx) return;
+    const rect = heroStage.getBoundingClientRect();
+    mw = Math.max(320, Math.round(rect.width));
+    mh = Math.max(420, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    meteorCanvas.width = Math.round(mw * dpr);
+    meteorCanvas.height = Math.round(mh * dpr);
+    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!grainPattern) buildGrainPattern();
+    if (meteors.length === 0) seedMeteorField();
+    drawMeteorFrame(0);
+  }
+
+  function drawSingleMeteor(m, worst) {
+    const tailX = m.x - m.ux * m.tailLen;
+    const tailY = m.y - m.uy * m.tailLen;
+
+    // 正文阅读区域自动柔化亮度，确保中文主副标题绝对清晰
+    const inCopyBox = mw > 900
+      ? (m.x < mw * 0.44 && m.y > 160 && m.y < mh - 70)
+      : (m.y > 90 && m.y < 370);
+    const localAlpha = m.alpha * (inCopyBox ? 0.34 : 1);
+    if (localAlpha < 0.04) return;
+
+    let midRGB = "56, 142, 255";
+    let tailRGB = "22, 104, 255";
+    if (m.tone === "state") {
+      if (worst === "fail") {
+        midRGB = "255, 105, 97";
+        tailRGB = "217, 32, 24";
+      } else if (worst === "warn") {
+        midRGB = "255, 196, 76";
+        tailRGB = "245, 158, 11";
+      }
+    } else if (m.tone === "ice") {
+      midRGB = "168, 206, 255";
+      tailRGB = "70, 128, 220";
+    }
+
+    // 法向量构造真针尖水滴形流星尾（宽度与透明度双重渐隐，绝无生硬线段感）
+    const nx = -m.uy;
+    const ny = m.ux;
+    const r = m.headRadius;
+
+    const grad = mctx.createLinearGradient(tailX, tailY, m.x, m.y);
+    grad.addColorStop(0, `rgba(${tailRGB}, 0)`);
+    grad.addColorStop(0.45, `rgba(${tailRGB}, ${(localAlpha * 0.22).toFixed(3)})`);
+    grad.addColorStop(0.84, `rgba(${midRGB}, ${(localAlpha * 0.72).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(255, 255, 255, ${Math.min(1, localAlpha * 1.05).toFixed(3)})`);
+
+    mctx.fillStyle = grad;
+    mctx.beginPath();
+    mctx.moveTo(tailX, tailY);
+    mctx.lineTo(m.x + nx * r, m.y + ny * r);
+    mctx.arc(m.x, m.y, r, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+    mctx.closePath();
+    mctx.fill();
+
+    // 流星头部微星冕辉光（仅在亮流星上绘制，克制精致）
+    if (r >= 1.2) {
+      const glowR = r * 5.2;
+      const headGlow = mctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, glowR);
+      headGlow.addColorStop(0, `rgba(255, 255, 255, ${(localAlpha * 0.78).toFixed(3)})`);
+      headGlow.addColorStop(0.35, `rgba(${midRGB}, ${(localAlpha * 0.34).toFixed(3)})`);
+      headGlow.addColorStop(1, `rgba(${tailRGB}, 0)`);
+      mctx.fillStyle = headGlow;
+      mctx.beginPath();
+      mctx.arc(m.x, m.y, glowR, 0, Math.PI * 2);
+      mctx.fill();
+    }
+  }
+
+  function drawMeteorFrame(ts) {
+    if (!mctx || mw === 0 || mh === 0) return;
+    const dt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) * 0.001) : 0.016;
+    lastFrameTs = ts;
+
+    mctx.clearRect(0, 0, mw, mh);
     const worst = state.telemetry ? state.telemetry.worst : "info";
-    const secondaryPulse = worst === "fail" ? "#FF453A" : worst === "warn" ? "#FFB020" : "#1668FF";
 
-    tctx.lineWidth = 1.5;
+    // 更新并绘制主流星群（零轨道线残留）
+    for (let i = 0; i < meteors.length; i++) {
+      const m = meteors[i];
+      if (!state.motionPaused) {
+        if (m.delay > 0) {
+          m.delay -= dt;
+          continue;
+        }
+        m.x += m.ux * m.speed * dt;
+        m.y += m.uy * m.speed * dt;
 
-    for (let i = 0; i < tickNodes.length; i++) {
-      const n = tickNodes[i];
-      const wave = Math.sin(n.r * 0.015 - t * 1.65 + Math.sin(n.phase) * 0.6);
-      // 正文阅读区自动柔化刻度亮度，防止亮色刻度线切穿小字
-      const inTextZone = tw > 900 ? (n.x < tw * 0.44 && n.y > 140 && n.y < th - 60) : (n.y < 380);
-      let ptr = 0;
-      if (state.pointer.active) {
-        const dist = Math.hypot(n.x - state.pointer.x, n.y - state.pointer.y);
-        if (dist < 145) ptr = 1 - dist / 145;
+        const tailTipX = m.x - m.ux * m.tailLen;
+        const tailTipY = m.y - m.uy * m.tailLen;
+        if (tailTipX < -60 || tailTipY > mh + 60) {
+          meteors[i] = spawnMeteor(m.tier, false);
+          continue;
+        }
+      } else if (m.delay > 0) {
+        continue;
       }
+      drawSingleMeteor(m, worst);
+    }
 
-      if (!inTextZone && (wave > 0.97 || ptr > 0.58)) {
-        tctx.strokeStyle = ptr > 0.58 ? "#1668FF" : (i % 6 === 0 ? secondaryPulse : "#1668FF");
-        const h = ptr > 0.58 ? 22 : 19;
-        tctx.beginPath();
-        tctx.moveTo(n.x, n.y - h / 2);
-        tctx.lineTo(n.x, n.y + h / 2);
-        tctx.stroke();
-      } else {
-        const damp = inTextZone ? 0.45 : 1;
-        const alpha = (0.11 + Math.max(0, wave) * 0.16 + ptr * 0.32) * damp;
-        tctx.strokeStyle = `rgba(142, 154, 174, ${alpha.toFixed(3)})`;
-        tctx.beginPath();
-        tctx.moveTo(n.x, n.y - 7.5);
-        tctx.lineTo(n.x, n.y + 7.5);
-        tctx.stroke();
+    // 鼠标快速划过或点击时激发的交互微流星尾
+    for (let j = sparkMeteors.length - 1; j >= 0; j--) {
+      const sp = sparkMeteors[j];
+      if (!state.motionPaused) {
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          sparkMeteors.splice(j, 1);
+          continue;
+        }
+        sp.x += sp.ux * sp.speed * dt;
+        sp.y += sp.uy * sp.speed * dt;
+        sp.alpha = sp.maxAlpha * (sp.life / sp.maxLife);
       }
+      drawSingleMeteor(sp, worst);
     }
 
     if (grainPattern) {
-      tctx.fillStyle = grainPattern;
-      tctx.fillRect(0, 0, tw, th);
+      mctx.fillStyle = grainPattern;
+      mctx.fillRect(0, 0, mw, mh);
+    }
+
+    // 同步 3D 视差阻尼倾角（GPU transform）
+    if (!state.motionPaused && isoChamber && mw > 1060) {
+      tilt.cx += (tilt.tx - tilt.cx) * 0.09;
+      tilt.cy += (tilt.ty - tilt.cy) * 0.09;
+      if (Math.abs(tilt.cx) > 0.01 || Math.abs(tilt.cy) > 0.01) {
+        isoChamber.style.transform = `rotateX(${tilt.cx.toFixed(2)}deg) rotateY(${tilt.cy.toFixed(2)}deg)`;
+      } else {
+        isoChamber.style.transform = "";
+      }
     }
 
     if (!state.motionPaused) {
-      requestAnimationFrame(drawTickFrame);
+      requestAnimationFrame(drawMeteorFrame);
     }
   }
 
-  function initTickFieldEvents() {
-    if (!heroStage || !tickCanvas) return;
+  function initMeteorAndInteractiveStage() {
+    if (!heroStage || !meteorCanvas) return;
     if ("ResizeObserver" in window) {
-      const ro = new ResizeObserver(() => layoutTickField());
+      const ro = new ResizeObserver(() => layoutMeteorStage());
       ro.observe(heroStage);
     }
-    window.addEventListener("resize", layoutTickField);
+    window.addEventListener("resize", layoutMeteorStage);
 
+    let lastSpawnAt = 0;
     heroStage.addEventListener("mousemove", (ev) => {
       const rect = heroStage.getBoundingClientRect();
-      state.pointer.x = ev.clientX - rect.left;
-      state.pointer.y = ev.clientY - rect.top;
+      const nx = ev.clientX - rect.left;
+      const ny = ev.clientY - rect.top;
+      const dx = state.pointer.active ? nx - state.pointer.x : 0;
+      const dy = state.pointer.active ? ny - state.pointer.y : 0;
+      state.pointer.x = nx;
+      state.pointer.y = ny;
       state.pointer.active = true;
-      if (state.motionPaused) drawTickFrame(0);
+
+      // 右翼蓝图舱 3D 视差与边缘追光坐标
+      if (isoChamber && mw > 1060 && !state.motionPaused) {
+        const cRect = isoChamber.getBoundingClientRect();
+        isoChamber.style.setProperty("--spot-x", `${Math.round(ev.clientX - cRect.left)}px`);
+        isoChamber.style.setProperty("--spot-y", `${Math.round(ev.clientY - cRect.top)}px`);
+        const ux = ((ev.clientX - rect.left) / rect.width - 0.5) * 2;
+        const uy = ((ev.clientY - rect.top) / rect.height - 0.5) * 2;
+        tilt.ty = ux * 4.2;
+        tilt.tx = -uy * 3.6;
+      }
+
+      // 鼠标快速挥动时沿运动矢量逸出精致微流星
+      const v = Math.hypot(dx, dy);
+      const now = performance.now();
+      if (!state.motionPaused && v > 18 && now - lastSpawnAt > 75 && sparkMeteors.length < 8) {
+        lastSpawnAt = now;
+        sparkMeteors.push({
+          x: nx,
+          y: ny,
+          ux: dx / v,
+          uy: dy / v,
+          speed: 340 + Math.min(260, v * 5),
+          tailLen: 70 + Math.min(90, v * 2.2),
+          headRadius: 1.2,
+          alpha: 0.72,
+          maxAlpha: 0.72,
+          life: 0.48,
+          maxLife: 0.48,
+          tone: "cobalt",
+        });
+      }
     });
+
     heroStage.addEventListener("mouseleave", () => {
       state.pointer.active = false;
-      if (state.motionPaused) drawTickFrame(0);
+      tilt.tx = 0;
+      tilt.ty = 0;
+    });
+
+    // 点击舞台空白处可激发一颗高亮度信号流星划过夜空
+    heroStage.addEventListener("click", (ev) => {
+      if (state.motionPaused) return;
+      if (ev.target.closest("button, a, .iso-chamber")) return;
+      const rect = heroStage.getBoundingClientRect();
+      const angle = 155 * (Math.PI / 180);
+      sparkMeteors.push({
+        x: ev.clientX - rect.left + 90,
+        y: ev.clientY - rect.top - 42,
+        ux: Math.cos(angle),
+        uy: Math.sin(angle),
+        speed: 620,
+        tailLen: 260,
+        headRadius: 1.75,
+        alpha: 0.95,
+        maxAlpha: 0.95,
+        life: 0.75,
+        maxLife: 0.75,
+        tone: "cobalt",
+      });
     });
 
     const motionBtn = document.getElementById("btn-motion");
     if (motionBtn) {
       const syncMotionLabel = () => {
-        motionBtn.textContent = state.motionPaused ? "恢复脉冲" : "暂停脉冲";
+        motionBtn.textContent = state.motionPaused ? "恢复流星" : "暂停流星";
       };
       syncMotionLabel();
       motionBtn.addEventListener("click", (ev) => {
         if (ev.detail > 0) motionBtn.blur();
         state.motionPaused = !state.motionPaused;
         syncMotionLabel();
-        if (!state.motionPaused) requestAnimationFrame(drawTickFrame);
+        if (state.motionPaused && isoChamber) {
+          isoChamber.style.transform = "";
+        }
+        if (!state.motionPaused) {
+          lastFrameTs = 0;
+          requestAnimationFrame(drawMeteorFrame);
+        } else {
+          drawMeteorFrame(0);
+        }
       });
     }
 
-    layoutTickField();
-    if (!state.motionPaused) requestAnimationFrame(drawTickFrame);
+    layoutMeteorStage();
+    if (!state.motionPaused) requestAnimationFrame(drawMeteorFrame);
+  }
+
+  // =========================================================================
+  // 磁吸按钮（Magnetic Pull）与四色极性块追光交互
+  // =========================================================================
+  function initAwardMicroInteractions() {
+    if (mqlReduced && mqlReduced.matches) return;
+
+    document.querySelectorAll(".magnetic").forEach((btn) => {
+      btn.addEventListener("mousemove", (ev) => {
+        if (state.motionPaused || btn.disabled) return;
+        const r = btn.getBoundingClientRect();
+        const dx = (ev.clientX - (r.left + r.width / 2)) * 0.2;
+        const dy = (ev.clientY - (r.top + r.height / 2)) * 0.26;
+        btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      });
+      btn.addEventListener("mouseleave", () => {
+        btn.style.transform = "";
+      });
+    });
+
+    document.querySelectorAll(".polarity-strip .pol-cell").forEach((cell) => {
+      cell.addEventListener("mousemove", (ev) => {
+        const r = cell.getBoundingClientRect();
+        cell.style.setProperty("--mx", `${Math.round(ev.clientX - r.left)}px`);
+        cell.style.setProperty("--my", `${Math.round(ev.clientY - r.top)}px`);
+      });
+    });
   }
 
   // =========================================================================
@@ -726,6 +953,19 @@
     `;
   }
 
+  function triggerSlabShockwave(svg, cx, cy, rx, ry, sev) {
+    if (state.motionPaused || (mqlReduced && mqlReduced.matches)) return;
+    const ns = "http://www.w3.org/2000/svg";
+    const poly = document.createElementNS(ns, "polygon");
+    poly.setAttribute("points", `${cx},${cy - ry} ${cx + rx},${cy} ${cx},${cy + ry} ${cx - rx},${cy}`);
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", sevHex(sev));
+    poly.setAttribute("stroke-width", "2.2");
+    poly.setAttribute("class", "iso-ripple");
+    svg.appendChild(poly);
+    setTimeout(() => poly.remove(), 650);
+  }
+
   function renderIsometricStack(model) {
     const svg = document.getElementById("iso-svg");
     if (!svg || !model) return;
@@ -741,17 +981,15 @@
     const rx = 82;
     const ry = 41;
     const dz = 12;
-    const cys = [364, 293, 222, 151, 80]; // L1 底 -> L5 顶
+    const cys = [364, 293, 222, 151, 80];
     const activeFocus = state.hoverLayer >= 0 ? state.hoverLayer : state.selectedLayer;
 
     const parts = [];
 
-    // 垂直等轴测投影导轨
     for (const c of [{ x: cx - rx, dy: 0 }, { x: cx + rx, dy: 0 }, { x: cx, dy: -ry }]) {
       parts.push(`<line x1="${c.x}" y1="${cys[4] + c.dy}" x2="${c.x}" y2="${cys[0] + c.dy}" stroke="${P.guide}" stroke-width="1" stroke-dasharray="3 4"/>`);
     }
 
-    // 左侧 100.64/10 组网绕行旁路导管
     if (model.bypass && model.bypass.active) {
       const bCol = model.bypass.sev === "fail" ? P.fail : P.cobalt;
       const targetY = model.bypass.sev === "fail" ? cys[2] : cys[4];
@@ -816,7 +1054,6 @@
         : layer.sev === "warn" ? "#FFB833"
         : P.ink;
 
-      // 放大右侧引出标注字号并保持告警层最高视觉亮度（无对比度倒挂）
       parts.push(`
         <g class="iso-layer ${isActive ? "active" : ""}" data-idx="${i}" tabindex="0" role="button" aria-label="${esc(layer.code + " " + layer.name + "：" + layer.sub)}">
           <polygon points="${leftFace}" fill="${leftFill}" stroke="${strokeCol}" stroke-width="1.4" stroke-linejoin="round"/>
@@ -838,16 +1075,19 @@
       const idx = Number(g.getAttribute("data-idx"));
       g.addEventListener("mouseenter", () => {
         state.hoverLayer = idx;
+        svg.classList.add("has-hover");
         updateLayerFocus(idx);
       });
       g.addEventListener("mouseleave", () => {
         state.hoverLayer = -1;
+        svg.classList.remove("has-hover");
         updateLayerFocus(state.selectedLayer);
       });
       const activate = () => {
         state.selectedLayer = idx;
         updateLayerFocus(idx);
         renderIsometricStack(state.telemetry);
+        triggerSlabShockwave(svg, cx, cys[idx], rx, ry, state.telemetry.layers[idx].sev);
         scrollToChapter(state.telemetry.layers[idx].section);
       };
       g.addEventListener("click", activate);
@@ -889,19 +1129,31 @@
 
     if (heroFocusBtn) {
       const pLayer = state.telemetry.layers[state.telemetry.priorityIdx];
+      let label = "查看完整诊断单";
       if (pLayer && pLayer.sev === "fail") {
-        heroFocusBtn.textContent = `定位 ${pLayer.code} 阻塞与修复步骤`;
+        label = `定位 ${pLayer.code} 阻塞与修复步骤`;
       } else if (pLayer && pLayer.sev === "warn") {
-        heroFocusBtn.textContent = `查看 ${pLayer.code} 提醒详情`;
-      } else {
-        heroFocusBtn.textContent = "查看完整诊断单";
+        label = `查看 ${pLayer.code} 提醒详情`;
       }
+      setRollButtonText(heroFocusBtn, label);
     }
   }
 
   // =========================================================================
-  // 诊断章节（统一按 L1->L5 顺序展示）、目录高亮与四色极性通栏
+  // 诊断章节、滚动进场建筑顶线动效、目录与四色极性通栏
   // =========================================================================
+  let chapterObserver = null;
+  if ("IntersectionObserver" in window && !(mqlReduced && mqlReduced.matches)) {
+    chapterObserver = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.isIntersecting) {
+          en.target.classList.add("is-visible");
+          chapterObserver.unobserve(en.target);
+        }
+      });
+    }, { threshold: 0.08 });
+  }
+
   function sortedSections(rep) {
     return (rep.sections || []).slice().sort((a, b) => {
       const oa = (CHECK_META[a.check_id] || { order: 99 }).order;
@@ -998,7 +1250,6 @@
     if (titleEl) titleEl.textContent = model.headline;
     if (descEl) descEl.textContent = model.lead;
 
-    // 四色极性通栏（L1–L2 / L3 / L4 / L5 严格对齐）
     const [, , l2, l3, l4] = model.layers;
     setScrambledText(document.getElementById("metric-uplink"), model.uplinkMetric.val);
     const upSub = document.getElementById("metric-uplink-sub");
@@ -1024,7 +1275,7 @@
     updateLayerFocus(state.selectedLayer);
     renderChapterIndex(rep);
     renderChapters(rep);
-    if (state.motionPaused) drawTickFrame(0);
+    if (state.motionPaused) drawMeteorFrame(0);
   }
 
   function setActiveIndexHighlight(checkID) {
@@ -1042,7 +1293,6 @@
       state.activeCheckID = sections[0].check_id;
     }
 
-    // 保持 L1->L5 五层目录完整闭环：未执行 peer 探测时补齐 L2 实测入口
     const byId = {};
     for (const s of sections) byId[s.check_id] = s;
     const canonical = [
@@ -1140,7 +1390,7 @@
       }).join("");
 
       html += `
-        <section class="chapter" data-check-id="${esc(sec.check_id)}">
+        <section class="chapter ${chapterObserver && !state.motionPaused ? "will-reveal" : ""}" data-check-id="${esc(sec.check_id)}">
           <header class="chapter-head">
             <div class="chapter-title-wrap">
               <span class="chapter-num mono">${esc(meta.tag)}</span>
@@ -1158,6 +1408,10 @@
     }
 
     stack.innerHTML = html;
+
+    if (chapterObserver && !state.motionPaused) {
+      stack.querySelectorAll(".chapter.will-reveal").forEach((ch) => chapterObserver.observe(ch));
+    }
 
     stack.querySelectorAll(".ev-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1207,6 +1461,7 @@
       showToast("当前报告未包含该章节");
       return;
     }
+    el.classList.add("is-visible");
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     el.classList.remove("flash");
     void el.offsetWidth;
@@ -1245,7 +1500,7 @@
       if (el) el.disabled = on;
     });
     const diagBtn = document.getElementById("btn-diagnose");
-    if (diagBtn) diagBtn.textContent = on ? "采样中…" : "重测";
+    if (diagBtn) setRollButtonText(diagBtn, on ? "采样中…" : "重测");
     if (statusMsg) {
       const env = document.getElementById("meta-env");
       if (env) env.textContent = statusMsg;
@@ -1439,14 +1694,12 @@
       });
     }
 
-    // 指针点击胶囊按钮后自动释放焦点环，保留纯键盘 Tab 的 :focus-visible
     document.querySelectorAll(".capsule-nav button").forEach((b) => {
       b.addEventListener("click", (ev) => {
         if (ev.detail > 0) b.blur();
       });
     });
 
-    // 滚动遮罩与目录 Scroll-Spy 同步
     const workspaceEl = document.getElementById("ledger-anchor");
     const syncScrollState = () => {
       if (workspaceEl) {
@@ -1514,7 +1767,8 @@
   }
 
   initTheme();
-  initTickFieldEvents();
+  initMeteorAndInteractiveStage();
+  initAwardMicroInteractions();
   wireControls();
 
   if (state.mode === "static" && state.report) {

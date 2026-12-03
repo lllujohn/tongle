@@ -1,14 +1,12 @@
 :root {
   color-scheme: light;
 
-  /* 第一幕：黑曜石精密脉冲舞台与融合式暗底等轴测舱（消除亮白硬框割裂感） */
-  --stage-bg: #06070A;
+  --stage-bg: #05070B;
   --stage-fg: #F5F7FA;
   --stage-muted: #96A1B3;
-  --stage-frame: rgba(245, 247, 250, 0.15);
-  --chamber-bg: rgba(9, 12, 18, 0.95);
+  --stage-frame: rgba(245, 247, 250, 0.14);
+  --chamber-bg: rgba(9, 12, 19, 0.92);
 
-  /* 第三幕：高反差瑞士纯白建筑网格（极性反转核心章节） */
   --work-bg: #FFFFFF;
   --work-subtle: #F4F6FA;
   --ink: #0A0C10;
@@ -17,7 +15,6 @@
   --rule: #E2E6EE;
   --rule-strong: #0A0C10;
 
-  /* 全站严格统一三态语义色：电光钴蓝(通路) / 信号琥珀(提醒) / 朱砂红(阻塞) */
   --cobalt: #1668FF;
   --cobalt-hover: #0051E6;
   --warn: #B85000;
@@ -109,7 +106,6 @@ button, input {
   font: inherit;
 }
 
-/* 仅键盘导航显示焦点环，鼠标点击绝不残留蓝框 */
 :focus { outline: none; }
 button:focus-visible,
 a:focus-visible,
@@ -118,7 +114,7 @@ a:focus-visible,
   outline-offset: 2px;
 }
 
-/* 滚动进入账单区后的顶部羽化遮罩带，避免正文标题与悬浮胶囊硬碰撞 */
+/* 滚动进入账单区后的顶部羽化遮罩带 */
 .scroll-veil {
   position: fixed;
   top: 0;
@@ -136,7 +132,53 @@ body.scrolled-ledger .scroll-veil {
 }
 
 /* ==========================================================================
-   顶部高实色度黑曜石胶囊主控栏（滚动跨白区零脏透底，窄屏零截断）
+   Awwwards 级双层字滚轮（Kinetic Slot-Roll）与磁吸按钮微交互
+   ========================================================================== */
+.magnetic {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, box-shadow 0.2s ease;
+    will-change: transform;
+  }
+}
+
+.roll-label {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.roll-label > span {
+  display: inline-block;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.34s cubic-bezier(0.19, 1, 0.22, 1);
+  }
+}
+
+.roll-label::after {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 105%;
+  width: 100%;
+  text-align: center;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.34s cubic-bezier(0.19, 1, 0.22, 1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:hover:not(:disabled) .roll-label > span {
+    transform: translateY(-108%);
+  }
+  button:hover:not(:disabled) .roll-label::after {
+    transform: translateY(-105%);
+  }
+}
+
+/* ==========================================================================
+   顶部实色黑曜石胶囊主控栏（内嵌高清徽标）
    ========================================================================== */
 .capsule-dock {
   position: fixed;
@@ -157,39 +199,38 @@ body.scrolled-ledger .scroll-veil {
   justify-content: space-between;
   gap: 22px;
   min-height: 46px;
-  padding: 5px 6px 5px 15px;
-  background: rgba(11, 14, 20, 0.96);
+  padding: 5px 6px 5px 12px;
+  background: rgba(10, 13, 20, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 9px;
   color: #F5F7FA;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
   max-width: 100%;
 }
 
 .brand-lockup {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   color: #FFFFFF;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.brand-glyph {
-  width: 12px;
-  height: 12px;
-  background: #1668FF;
-  display: inline-block;
-  position: relative;
+.brand-logo {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
-.brand-glyph::after {
-  content: "";
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 4px;
-  height: 4px;
-  background: #FFFFFF;
+.brand-lockup:hover .brand-logo {
+  @media (prefers-reduced-motion: no-preference) {
+    transform: rotate(-8deg) scale(1.08);
+  }
 }
 
 .brand-name {
@@ -205,6 +246,7 @@ body.scrolled-ledger .scroll-veil {
 }
 
 .cap-link {
+  position: relative;
   color: #B4BDCB;
   text-decoration: none;
   font-size: 12.5px;
@@ -212,8 +254,26 @@ body.scrolled-ledger .scroll-veil {
   transition: color 0.15s ease;
   white-space: nowrap;
 }
+.cap-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 1.5px;
+  background: #3D84FF;
+  transform: scaleX(0);
+  transform-origin: right;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
 .cap-link:hover {
   color: #FFFFFF;
+}
+.cap-link:hover::after {
+  transform: scaleX(1);
+  transform-origin: left;
 }
 
 .capsule-controls {
@@ -267,10 +327,10 @@ body.scrolled-ledger .scroll-veil {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 .cap-cta:hover:not(:disabled) {
   background: #0051E6;
+  box-shadow: 0 0 18px rgba(22, 104, 255, 0.5);
 }
 .cap-cta:disabled {
   opacity: 0.5;
@@ -278,11 +338,13 @@ body.scrolled-ledger .scroll-veil {
 }
 
 /* ==========================================================================
-   第一幕：黑曜石全幅脉冲刻度场 + 融合式暗底等轴测蓝图舱
+   第一幕：无轨迹深空流星尾画布 + 项目主徽标铭牌 + 3D 视差等轴测舱
    ========================================================================== */
 .hero-stage {
   position: relative;
-  background: var(--stage-bg);
+  background:
+    radial-gradient(640px 440px at 74% 52%, rgba(22, 104, 255, 0.09), transparent 72%),
+    var(--stage-bg);
   color: var(--stage-fg);
   min-height: min(720px, 88vh);
   padding: 92px 40px 44px;
@@ -291,7 +353,7 @@ body.scrolled-ledger .scroll-veil {
   overflow: hidden;
 }
 
-#tick-canvas {
+#meteor-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -318,19 +380,89 @@ body.scrolled-ledger .scroll-veil {
   align-items: flex-start;
 }
 
+/* 项目主徽标阳极氧化底座铭牌（与深空底色无缝融合） */
+.hero-brand-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.seal-medallion {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 30% 25%, #121B2E, #070A11 78%);
+  border: 1px solid rgba(96, 160, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 28px rgba(0, 10, 32, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+  }
+}
+.seal-medallion::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(120deg, transparent 38%, rgba(140, 205, 255, 0.22) 50%, transparent 62%);
+  transform: translateX(-120%);
+  pointer-events: none;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+.hero-brand-seal:hover .seal-medallion {
+  border-color: rgba(110, 178, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 14px 32px rgba(22, 104, 255, 0.28);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(-2px) scale(1.04);
+  }
+}
+.hero-brand-seal:hover .seal-medallion::after {
+  transform: translateX(120%);
+}
+
+.seal-img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  display: block;
+}
+
+.seal-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.seal-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #DCE5F2;
+}
+
 .stage-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  font-size: 11.5px;
+  gap: 8px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--stage-muted);
-  margin-bottom: 18px;
 }
 
 .kicker-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   background: #1668FF;
   display: inline-block;
 }
@@ -358,7 +490,6 @@ body.scrolled-ledger .scroll-veil {
   max-width: 46ch;
 }
 
-/* 首屏真实主任务双按钮（电光蓝 + 纯白高反差动作对） */
 .hero-actions {
   margin-top: 26px;
   display: flex;
@@ -375,7 +506,6 @@ body.scrolled-ledger .scroll-veil {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
 .hero-btn-primary {
@@ -385,6 +515,7 @@ body.scrolled-ledger .scroll-veil {
 }
 .hero-btn-primary:hover {
   background: #0051E6;
+  box-shadow: 0 8px 24px rgba(22, 104, 255, 0.42);
 }
 
 .hero-btn-light {
@@ -393,10 +524,10 @@ body.scrolled-ledger .scroll-veil {
   color: #0A0C10;
 }
 .hero-btn-light:hover {
-  background: #E5E9F0;
+  background: #E8ECF4;
+  box-shadow: 0 8px 24px rgba(255, 255, 255, 0.16);
 }
 
-/* 去除多余外盒，仅保留左侧语义导轨的精炼单轨读数区 */
 .layer-readout {
   margin-top: 30px;
   width: 100%;
@@ -448,14 +579,26 @@ body.scrolled-ledger .scroll-veil {
   color: #D5DCE8;
 }
 
-/* 右翼：融入深空背景的暗底等轴测蓝图舱（不再用刺眼白盒割裂首屏重心） */
+/* 右翼：3D 视差舞台 + 动态边缘追光高光的等轴测蓝图舱 */
+.iso-perspective {
+  perspective: 1100px;
+}
+
 .iso-chamber {
+  --spot-x: 50%;
+  --spot-y: 50%;
   position: relative;
   padding: 18px 22px 16px;
-  background: var(--chamber-bg);
+  background:
+    radial-gradient(360px circle at var(--spot-x) var(--spot-y), rgba(56, 132, 255, 0.11), transparent 70%),
+    var(--chamber-bg);
   border: 1px solid var(--stage-frame);
   display: flex;
   flex-direction: column;
+  transform-style: preserve-3d;
+  @media (prefers-reduced-motion: no-preference) {
+    will-change: transform;
+  }
 }
 
 .fiducial {
@@ -502,15 +645,19 @@ body.scrolled-ledger .scroll-veil {
   overflow: visible;
 }
 
+/* 等轴测层板悬停景深聚焦与弹出动效 */
 .iso-layer {
   cursor: pointer;
   @media (prefers-reduced-motion: no-preference) {
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
   }
+}
+#iso-svg.has-hover .iso-layer:not(:hover) {
+  opacity: 0.56;
 }
 .iso-layer:hover,
 .iso-layer.active {
-  transform: translate(-11px, -4px);
+  transform: translate(-13px, -5px);
 }
 .iso-layer:focus { outline: none; }
 .iso-layer:focus-visible .slab-top {
@@ -520,7 +667,7 @@ body.scrolled-ledger .scroll-veil {
 
 .iso-packet {
   @media (prefers-reduced-motion: no-preference) {
-    animation: isoPulseFlow 2.2s linear infinite;
+    animation: isoPulseFlow 2.1s linear infinite;
   }
 }
 @keyframes isoPulseFlow {
@@ -528,8 +675,21 @@ body.scrolled-ledger .scroll-veil {
   to { stroke-dashoffset: 0; }
 }
 
+.iso-ripple {
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: slabShockwave 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+}
+@keyframes slabShockwave {
+  0% { opacity: 0.95; transform: scale(0.85); }
+  100% { opacity: 0; transform: scale(1.38); }
+}
+
 /* ==========================================================================
-   第二幕：统一 L1–L5 零间距四色极性遥测通栏（全栏高对比度）
+   第二幕：带鼠标追光高光与动态角标的四色极性遥测通栏
    ========================================================================== */
 .polarity-strip {
   display: grid;
@@ -539,6 +699,8 @@ body.scrolled-ledger .scroll-veil {
 }
 
 .pol-cell {
+  --mx: 50%;
+  --my: 50%;
   position: relative;
   text-align: left;
   border: 0;
@@ -550,10 +712,22 @@ body.scrolled-ledger .scroll-veil {
   justify-content: space-between;
   gap: 6px;
   cursor: pointer;
-  transition: filter 0.15s ease;
+  overflow: hidden;
 }
-.pol-cell:hover {
-  filter: brightness(1.06);
+.pol-cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(280px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.16), transparent 72%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.pol-stone.pol-cell::before {
+  background: radial-gradient(280px circle at var(--mx) var(--my), rgba(22, 104, 255, 0.11), transparent 72%);
+}
+.pol-cell:hover::before {
+  opacity: 1;
 }
 
 .pol-cobalt {
@@ -577,6 +751,13 @@ body.scrolled-ledger .scroll-veil {
   color: #F1F4F8;
 }
 
+.pol-label,
+.pol-val,
+.pol-sub {
+  position: relative;
+  z-index: 1;
+}
+
 .pol-label {
   font-size: 11px;
   opacity: 0.85;
@@ -590,6 +771,14 @@ body.scrolled-ledger .scroll-veil {
   line-height: 1.2;
   color: inherit;
   overflow-wrap: anywhere;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+.pol-cell:hover .pol-val {
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateX(4px);
+  }
 }
 
 .pol-sub {
@@ -598,15 +787,23 @@ body.scrolled-ledger .scroll-veil {
   padding-right: 22px;
 }
 
-/* 统一三态几何角标：■ 通路 / ▲ 提醒 / ✕ 阻塞 */
 .pol-mark {
   position: absolute;
   right: 20px;
   bottom: 18px;
+  z-index: 1;
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
   color: currentColor;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+.pol-cell:hover .pol-mark {
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1.35) translate(-2px, -2px);
+  }
 }
 .pol-stone .pol-mark[data-sev="ok"],
 .pol-stone .pol-mark[data-sev="info"] {
@@ -623,7 +820,7 @@ body.scrolled-ledger .scroll-veil {
 }
 
 /* ==========================================================================
-   第三幕：高反差瑞士建筑网格工作区
+   第三幕：高反差瑞士建筑网格工作区 + 滚动建筑顶线展开动效
    ========================================================================== */
 .swiss-workspace {
   background: var(--work-bg);
@@ -678,11 +875,18 @@ body.scrolled-ledger .scroll-veil {
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-  transition: color 0.14s ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: color 0.14s ease, padding-left 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 .idx-item:hover,
 .idx-item.active {
   color: var(--cobalt);
+}
+.idx-item:hover {
+  @media (prefers-reduced-motion: no-preference) {
+    padding-left: 4px;
+  }
 }
 
 .idx-num {
@@ -801,7 +1005,6 @@ body.scrolled-ledger .scroll-veil {
 }
 .probe-err:empty { display: none; }
 
-/* 右侧瑞士诊断总账单列 */
 .ledger-column {
   padding: 40px 44px 72px 48px;
   min-width: 0;
@@ -867,12 +1070,36 @@ body.scrolled-ledger .scroll-veil {
 }
 
 .chapter-head {
+  position: relative;
   padding-bottom: 11px;
   border-bottom: 2px solid var(--rule-strong);
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chapter.will-reveal .chapter-head {
+    border-bottom-color: transparent;
+  }
+  .chapter.will-reveal .chapter-head::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -2px;
+    height: 2px;
+    background: var(--rule-strong);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
+  }
+  .chapter.will-reveal.is-visible .chapter-head::after {
+    transform: scaleX(1);
+  }
+  .chapter.flash .chapter-head::after {
+    background: var(--cobalt);
+  }
 }
 .chapter.flash .chapter-head {
   border-bottom-color: var(--cobalt);
@@ -910,7 +1137,6 @@ body.scrolled-ledger .scroll-veil {
   gap: 12px;
 }
 
-/* 严格统一三态几何符号颜色 */
 .entry-mark {
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1080,7 +1306,6 @@ body.scrolled-ledger .scroll-veil {
   color: var(--ink-3);
 }
 
-/* 顶部胶囊正下方轻量化反馈提示，绝不遮挡通栏数据 */
 .toast {
   position: fixed;
   top: 70px;
@@ -1134,13 +1359,21 @@ body.scrolled-ledger .scroll-veil {
 @media (max-width: 680px) {
   .capsule-nav {
     width: 100%;
-    gap: 10px;
-    padding: 4px 5px 4px 12px;
+    gap: 8px;
+    padding: 4px 5px 4px 10px;
   }
   .capsule-links { display: none; }
   .hero-stage {
     min-height: auto;
     padding: 80px 16px 32px;
+  }
+  .seal-medallion {
+    width: 48px;
+    height: 48px;
+  }
+  .seal-img {
+    width: 40px;
+    height: 40px;
   }
   .stage-headline {
     font-size: clamp(28px, 7.6vw, 40px);

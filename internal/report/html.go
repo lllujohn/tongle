@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,11 @@ var uiStyleCSS string
 
 //go:embed ui/app.js
 var uiAppJS string
+
+//go:embed ui/logo.webp
+var uiLogoWebP []byte
+
+var uiLogoDataURI = "data:image/webp;base64," + base64.StdEncoding.EncodeToString(uiLogoWebP)
 
 // HTMLOptions 控制单文件静态可视化报告渲染。
 type HTMLOptions struct {
@@ -101,6 +107,7 @@ func writeShell(w io.Writer, bootJSON []byte) error {
 		"/*__TONGLE_STYLE__*/", uiStyleCSS,
 		"/*__TONGLE_BOOTSTRAP__*/", safeJSONForScript(bootJSON),
 		"/*__TONGLE_SCRIPT__*/", uiAppJS,
+		"__TONGLE_LOGO_URI__", uiLogoDataURI,
 	)
 	_, err := rep.WriteString(w, uiIndexHTML)
 	return err

@@ -4,18 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/webp" href="__TONGLE_LOGO_URI__">
   <title>通了 — 校园网多设备连通诊断台</title>
   <style>/*__TONGLE_STYLE__*/</style>
 </head>
 <body>
-  <!-- 滚动进入白底/碳黑账单区时的顶部柔和遮蔽带，防止文字硬撞悬浮胶囊 -->
+  <!-- 滚动进入账单区时的顶部羽化遮蔽带 -->
   <div class="scroll-veil" id="scroll-veil" aria-hidden="true"></div>
 
-  <!-- 顶部实色黑曜石胶囊主控栏（精简至 5 项，窄屏零溢出） -->
+  <!-- 顶部实色黑曜石胶囊主控栏（内嵌项目徽标，窄屏零溢出） -->
   <header class="capsule-dock" role="banner">
     <nav class="capsule-nav" aria-label="全局控制栏">
       <a class="brand-lockup" href="#stage-top">
-        <span class="brand-glyph" aria-hidden="true"></span>
+        <img class="brand-logo" src="__TONGLE_LOGO_URI__" width="26" height="26" alt="" decoding="async">
         <span class="brand-name">通了</span>
       </a>
 
@@ -29,67 +30,81 @@
         <button type="button" class="cap-util live-only" id="btn-redact" aria-pressed="true" title="切换是否隐藏 IP、MAC 与设备名">已脱敏</button>
         <span class="cap-badge static-only" id="static-flag">离线报告</span>
         <button type="button" class="cap-util" id="btn-theme">暗底</button>
-        <button type="button" class="cap-cta live-only" id="btn-diagnose">重测</button>
+        <button type="button" class="cap-cta magnetic live-only" id="btn-diagnose">
+          <span class="roll-label" data-text="重测"><span>重测</span></span>
+        </button>
       </div>
     </nav>
   </header>
 
   <main id="stage-top">
-    <!-- 第一幕：黑曜石全幅脉冲刻度场 × 融合式 30° 等轴测五层分解图 -->
-    <section class="hero-stage" aria-label="五层网络链路与脉冲刻度场">
-      <canvas id="tick-canvas" aria-hidden="true"></canvas>
+    <!-- 第一幕：无轨迹深空流星尾画布 × 3D 视差等轴测五层分解台 -->
+    <section class="hero-stage" aria-label="五层网络链路与深空信号场">
+      <canvas id="meteor-canvas" aria-hidden="true"></canvas>
 
       <div class="stage-shell">
-        <!-- 左翼：核心结论 + 真实排障动作入口 + 当前聚焦层读数 -->
+        <!-- 左翼：项目主徽章铭牌 + 核心结论 + 磁吸双按钮 + 聚焦层读数 -->
         <div class="stage-editorial" id="verdict-block" data-worst="info">
-          <div class="stage-kicker mono">
-            <span class="kicker-dot" id="verdict-dot" aria-hidden="true"></span>
-            <span id="meta-env">READ-ONLY DIAGNOSTIC</span>
+          <div class="hero-brand-seal">
+            <div class="seal-medallion" id="seal-medallion">
+              <img class="seal-img" src="__TONGLE_LOGO_URI__" width="50" height="50" alt="通了 项目徽标" decoding="async">
+            </div>
+            <div class="seal-meta">
+              <div class="seal-title">通了 TONGLE · 校园网多设备诊断</div>
+              <div class="stage-kicker mono">
+                <span class="kicker-dot" id="verdict-dot" aria-hidden="true"></span>
+                <span id="meta-env">READ-ONLY DIAGNOSTIC</span>
+              </div>
+            </div>
           </div>
 
           <h1 class="stage-headline" id="verdict-title">正在采样信号…</h1>
           <p class="stage-lead" id="verdict-desc">只读扫描物理出口、校园网关、代理分流、NAT 锥体与 Tailscale 组网。</p>
 
-          <!-- 首屏直接给出真实排障主行动按钮（致敬 DeepBook 蓝白双键） -->
           <div class="hero-actions">
-            <button type="button" class="hero-btn hero-btn-primary" id="btn-hero-focus">查看诊断单</button>
-            <button type="button" class="hero-btn hero-btn-light live-only" id="btn-hero-probe">测同网段隔离</button>
+            <button type="button" class="hero-btn hero-btn-primary magnetic" id="btn-hero-focus">
+              <span class="roll-label" id="hero-focus-roll" data-text="查看诊断单"><span>查看诊断单</span></span>
+            </button>
+            <button type="button" class="hero-btn hero-btn-light magnetic live-only" id="btn-hero-probe">
+              <span class="roll-label" data-text="测同网段隔离"><span>测同网段隔离</span></span>
+            </button>
           </div>
 
-          <!-- 精炼单轨聚焦读数（去除冗余五格条，保持首屏呼吸感） -->
           <div class="layer-readout" id="focus-readout" data-sev="info">
             <div class="readout-top mono">
               <span class="readout-code" id="focus-code">L1–L5 // 采样中</span>
               <span class="readout-state" id="focus-state">□ 待命</span>
-              <button type="button" class="motion-link mono" id="btn-motion">暂停脉冲</button>
+              <button type="button" class="motion-link mono" id="btn-motion">暂停流星</button>
             </div>
             <div class="readout-title" id="focus-name">正在读取本机五层协议状态</div>
           </div>
         </div>
 
-        <!-- 右翼：融入暗底脉冲场的十字准星等轴测蓝图舱 -->
-        <div class="iso-chamber">
-          <span class="fiducial tl" aria-hidden="true">+</span>
-          <span class="fiducial tr" aria-hidden="true">+</span>
-          <span class="fiducial bl" aria-hidden="true">+</span>
-          <span class="fiducial br" aria-hidden="true">+</span>
+        <!-- 右翼：支持鼠标 3D 视差倾角与边缘追光高光的等轴测蓝图舱 -->
+        <div class="iso-perspective">
+          <div class="iso-chamber" id="iso-chamber">
+            <span class="fiducial tl" aria-hidden="true">+</span>
+            <span class="fiducial tr" aria-hidden="true">+</span>
+            <span class="fiducial bl" aria-hidden="true">+</span>
+            <span class="fiducial br" aria-hidden="true">+</span>
 
-          <div class="plate-head mono">
-            <span>STACK // L1–L5</span>
-            <span id="plate-bypass-tag">100.64/10 STANDBY</span>
-          </div>
+            <div class="plate-head mono">
+              <span>STACK // L1–L5</span>
+              <span id="plate-bypass-tag">100.64/10 STANDBY</span>
+            </div>
 
-          <svg id="iso-svg" viewBox="0 0 540 436" role="group" aria-label="L1 至 L5 等轴测网络协议分解图"></svg>
+            <svg id="iso-svg" viewBox="0 0 540 436" role="group" aria-label="L1 至 L5 等轴测网络协议分解图"></svg>
 
-          <div class="plate-foot mono">
-            <span id="stage-meta">0 通路 · 0 提醒 · 0 阻塞</span>
-            <span>AXONOMETRIC 30°</span>
+            <div class="plate-foot mono">
+              <span id="stage-meta">0 通路 · 0 提醒 · 0 阻塞</span>
+              <span>AXONOMETRIC 30°</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 第二幕：全站统一 L1–L5 零间距四色极性遥测通栏 -->
+    <!-- 第二幕：带鼠标追光高光与字符乱码解码的四色极性遥测通栏 -->
     <section class="polarity-strip" aria-label="L1 至 L5 关键层实时状态通栏">
       <button type="button" class="pol-cell pol-cobalt" data-jump="netinfo" data-layer-ref="0">
         <span class="pol-label mono">L1–L2 / 出口与校园网关</span>
@@ -120,7 +135,7 @@
       </button>
     </section>
 
-    <!-- 第三幕：高反差瑞士建筑网格工作区（左：L1–L5 索引与主动实测台 / 右：无卡片诊断总账单） -->
+    <!-- 第三幕：高反差瑞士建筑网格工作区 -->
     <section class="swiss-workspace" id="ledger-anchor">
       <div class="workspace-grid">
         <aside class="rail-pane">
