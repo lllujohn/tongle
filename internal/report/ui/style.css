@@ -467,10 +467,10 @@ body.scrolled-ledger .scroll-veil { opacity: 1; }
 
 .stage-headline {
   margin: 0;
-  font-size: clamp(32px, 4.7vw, 66px);
+  font-size: clamp(30px, 4.1vw, 56px);
   font-weight: 850;
-  line-height: 1.06;
-  letter-spacing: -0.04em;
+  line-height: 1.1;
+  letter-spacing: -0.038em;
   color: #FFFFFF;
   text-wrap: balance;
 }
@@ -1515,12 +1515,15 @@ body.scrolled-ledger .scroll-veil { opacity: 1; }
 }
 
 @media (max-width: 680px) {
-  .capsule-nav { width: 100%; gap: 8px; padding: 4px 5px 4px 10px; }
+  .capsule-nav { width: 100%; gap: 6px; padding: 4px 5px 4px 10px; }
+  .capsule-controls { gap: 4px; }
+  .cap-util { padding: 0 7px; font-size: 11.5px; }
+  .cap-cta { padding: 0 11px; font-size: 11.5px; }
   .capsule-links { display: none; }
   .hero-stage { min-height: auto; padding: 80px 16px 32px; }
   .seal-medallion { width: 48px; height: 48px; }
   .seal-img { width: 40px; height: 40px; }
-  .stage-headline { font-size: clamp(28px, 7.6vw, 40px); }
+  .stage-headline { font-size: clamp(25px, 6.8vw, 36px); }
   .stage-lead { font-size: 14.5px; }
   .iso-chamber-inner { padding: 14px 12px; }
   .plate-head, .plate-foot { font-size: 10px; }

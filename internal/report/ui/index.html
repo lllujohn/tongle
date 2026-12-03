@@ -17,18 +17,19 @@
     <nav class="capsule-nav" aria-label="全局控制栏">
       <a class="brand-lockup" href="#stage-top">
         <img class="brand-logo" src="__TONGLE_LOGO_URI__" width="26" height="26" alt="" decoding="async">
-        <span class="brand-name">通了</span>
+        <span class="brand-name" id="nav-brand-name">通了</span>
       </a>
 
       <div class="capsule-links">
-        <a class="cap-link" href="#stage-top">协议栈</a>
-        <a class="cap-link live-only" href="#probe-bench">实测台</a>
-        <a class="cap-link" href="#ledger-anchor">诊断卷宗</a>
+        <a class="cap-link" id="nav-link-stack" href="#stage-top">协议栈</a>
+        <a class="cap-link live-only" id="nav-link-probe" href="#probe-bench">实测台</a>
+        <a class="cap-link" id="nav-link-dossier" href="#ledger-anchor">诊断卷宗</a>
       </div>
 
       <div class="capsule-controls">
         <button type="button" class="cap-util live-only" id="btn-redact" aria-pressed="true" title="切换是否隐藏 IP、MAC 与设备名">已脱敏</button>
         <span class="cap-badge static-only" id="static-flag">离线报告</span>
+        <button type="button" class="cap-util mono" id="btn-lang" aria-label="切换中英文">EN</button>
         <button type="button" class="cap-util" id="btn-theme">亮底</button>
         <button type="button" class="cap-cta magnetic live-only" id="btn-diagnose">
           <span class="roll-label" data-text="重测"><span>重测</span></span>
@@ -49,7 +50,7 @@
               <img class="seal-img" src="__TONGLE_LOGO_URI__" width="48" height="48" alt="通了 项目徽标" decoding="async">
             </div>
             <div class="seal-meta">
-              <div class="seal-title">通了 TONGLE · 校园网多设备诊断</div>
+              <div class="seal-title" id="seal-title">通了 TONGLE · 校园网多设备诊断</div>
               <div class="stage-kicker mono">
                 <span class="kicker-dot" id="verdict-dot" aria-hidden="true"></span>
                 <span id="meta-env">READ-ONLY DIAGNOSTIC</span>
@@ -109,28 +110,28 @@
     <!-- 第二幕：零间距四色极性遥测通栏 -->
     <section class="polarity-strip" aria-label="L1 至 L5 关键层实时状态通栏">
       <button type="button" class="pol-cell pol-cobalt" data-jump="netinfo" data-layer-ref="0">
-        <span class="pol-label mono">L1–L2 · 出口与校园网关</span>
+        <span class="pol-label mono" id="pol-lbl-uplink">L1–L2 · 出口与校园网关</span>
         <strong class="pol-val mono" id="metric-uplink">采样中…</strong>
         <span class="pol-sub" id="metric-uplink-sub">读取默认路由与双栈地址</span>
         <span class="pol-mark mono" id="px-uplink" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-carbon" data-jump="proxy" data-layer-ref="2">
-        <span class="pol-label mono">L3 · 代理与路由分流</span>
+        <span class="pol-label mono" id="pol-lbl-proxy">L3 · 代理与路由分流</span>
         <strong class="pol-val mono" id="metric-proxy">采样中…</strong>
         <span class="pol-sub" id="metric-proxy-sub">检查 TUN 网卡与组网排除路由</span>
         <span class="pol-mark mono" id="px-proxy" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-slate" data-jump="nat" data-layer-ref="3">
-        <span class="pol-label mono">L4 · NAT 传输锥体</span>
+        <span class="pol-label mono" id="pol-lbl-nat">L4 · NAT 传输锥体</span>
         <strong class="pol-val mono" id="metric-nat">采样中…</strong>
         <span class="pol-sub" id="metric-nat-sub">STUN UDP 端口映射规律</span>
         <span class="pol-mark mono" id="px-nat" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-stone" data-jump="tailscale" data-layer-ref="4">
-        <span class="pol-label mono">L5 · Tailscale 组网</span>
+        <span class="pol-label mono" id="pol-lbl-ts">L5 · Tailscale 组网</span>
         <strong class="pol-val mono" id="metric-ts">采样中…</strong>
         <span class="pol-sub" id="metric-ts-sub">节点直连、DERP 中继与延迟</span>
         <span class="pol-mark mono" id="px-ts" aria-hidden="true">■</span>
@@ -149,8 +150,8 @@
                 <div class="bay-head">
                   <span class="bay-num mono">L2</span>
                   <div>
-                    <label class="bay-title" for="peer-ip">同网段二层隔离实测</label>
-                    <p class="bay-desc">输入宿舍或实验室另一台设备的内网 IP，验证是否被校园网关 ARP 代答隔离。</p>
+                    <label class="bay-title" id="probe-l2-title" for="peer-ip">同网段二层隔离实测</label>
+                    <p class="bay-desc" id="probe-l2-desc">输入宿舍或实验室另一台设备的内网 IP，验证是否被校园网关 ARP 代答隔离。</p>
                   </div>
                 </div>
 
@@ -170,7 +171,7 @@
                 <div class="bay-head">
                   <span class="bay-num mono">L5</span>
                   <div>
-                    <div class="bay-title">Tailscale 真实延迟实测</div>
+                    <div class="bay-title" id="probe-l5-title">Tailscale 真实延迟实测</div>
                     <p class="bay-desc" id="ts-ping-status">向在线节点发包实测 P2P 直连或 DERP 真实往返延迟。</p>
                   </div>
                 </div>
@@ -188,9 +189,9 @@
         <!-- 3B：画册式全链路诊断卷宗导航与控制条 -->
         <div class="dossier-bar">
           <div class="dossier-filters" id="filter-tabs" role="tablist" aria-label="卷宗筛选">
-            <button type="button" class="pill-filter active" data-filter="all">全部层级</button>
-            <button type="button" class="pill-filter" data-filter="attention">提醒与阻塞</button>
-            <button type="button" class="pill-filter" data-filter="ok">正常通路</button>
+            <button type="button" class="pill-filter active" data-filter="all" id="filter-all">全部层级</button>
+            <button type="button" class="pill-filter" data-filter="attention" id="filter-attn">提醒与阻塞</button>
+            <button type="button" class="pill-filter" data-filter="ok" id="filter-ok">正常通路</button>
             <span class="filter-sep" aria-hidden="true"></span>
             <div class="layer-jumps" id="chapter-index" aria-label="协议层直达"></div>
           </div>
@@ -208,7 +209,7 @@
         <footer class="bay-foot">
           <div class="foot-left">
             <img class="foot-logo" src="__TONGLE_LOGO_URI__" width="20" height="20" alt="" decoding="async">
-            <span>默认只读 · 零遥测 · 所有探测均在本机回环完成</span>
+            <span id="foot-privacy">默认只读 · 零遥测 · 所有探测均在本机回环完成</span>
           </div>
           <span class="mono"><span id="meta-version">v0.1</span> · <span id="footer-schema">schema v1</span></span>
         </footer>
