@@ -9,32 +9,47 @@
     console.error("初始化数据解析失败：", e);
   }
 
+  const mqlReduced = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const mqlDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
   const state = {
     mode: boot.mode === "live" ? "live" : "static",
     token: boot.token || "",
     redact: typeof boot.default_redact === "boolean" ? boot.default_redact : !!boot.redacted,
     report: boot.report || null,
     telemetry: null,
-    selectedIdx: -1,
-    hoverIdx: -1,
-    pointer: { x: -999, y: -999, active: false },
+    selectedLayer: -1,
+    hoverLayer: -1,
+    activeCheckID: "",
     filter: "all",
     evidenceExpanded: false,
     busy: false,
+    userPinnedTheme: false,
+    motionPaused: mqlReduced ? mqlReduced.matches : false,
+    pointer: { x: -999, y: -999, active: false },
   };
 
   document.body.setAttribute("data-mode", state.mode);
 
   const OS_LABELS = { darwin: "macOS", windows: "Windows", linux: "Linux" };
+
+  // 全站严格统一三态语义符号系统（通路 ■/□ · 提醒 ▲ · 阻塞 ✕ · 跳过 –）
   const MARKS = {
-    ok: { ch: "■", cls: "mark-ok" },
-    info: { ch: "◆", cls: "mark-info" },
-    warn: { ch: "▲", cls: "mark-warn" },
-    fail: { ch: "✕", cls: "mark-fail" },
-    skip: { ch: "–", cls: "mark-skip" },
+    ok: { ch: "■", cls: "mark-ok", word: "通路正常" },
+    info: { ch: "□", cls: "mark-info", word: "状态信息" },
+    warn: { ch: "▲", cls: "mark-warn", word: "需留意" },
+    fail: { ch: "✕", cls: "mark-fail", word: "链路阻塞" },
+    skip: { ch: "–", cls: "mark-skip", word: "已跳过" },
   };
 
-  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // 全站统一协议层顺序与编号（L1 -> L5）
+  const CHECK_META = {
+    netinfo: { order: 1, tag: "L1", layerIdx: 0 },
+    peer: { order: 2, tag: "L2", layerIdx: 1 },
+    proxy: { order: 3, tag: "L3", layerIdx: 2 },
+    nat: { order: 4, tag: "L4", layerIdx: 3 },
+    tailscale: { order: 5, tag: "L5", layerIdx: 4 },
+  };
 
   function esc(str) {
     return String(str == null ? "" : str)
@@ -94,35 +109,74 @@
     }
   }
 
-  // Theme management + live canvas palette sync
-  let palette = {};
-  function refreshPalette() {
-    const dark = document.documentElement.getAttribute("data-theme") === "dark";
-    palette = dark
-      ? {
-          bg: "#101113",
-          grid: "rgba(236, 233, 226, 0.06)",
-          rule: "rgba(236, 233, 226, 0.16)",
-          ink: "#ECE9E2",
-          muted: "#6E6B64",
-          klein: "#3D7BFF",
-          pass: "#28C77A",
-          caution: "#F59E0B",
-          fault: "#F85149",
-          skip: "#5A5D64",
+  // =========================================================================
+  // 字符乱码解码动效（Monospace Glyph-Scramble Decoder）
+  // =========================================================================
+  const SCRAMBLE_GLYPHS = ":/-+<>[]#=*~01";
+  const scrambleTimers = new WeakMap();
+
+  function setScrambledText(el, finalText) {
+    if (!el) return;
+    const target = String(finalText == null ? "" : finalText);
+    const prevTimer = scrambleTimers.get(el);
+    if (prevTimer) cancelAnimationFrame(prevTimer);
+
+    if (state.motionPaused || (mqlReduced && mqlReduced.matches)) {
+      el.textContent = target;
+      return;
+    }
+
+    const chars = Array.from(target);
+    const totalFrames = 16;
+    let frame = 0;
+
+    function tick() {
+      frame++;
+      const settledCount = Math.floor((frame / totalFrames) * chars.length);
+      let out = "";
+      for (let i = 0; i < chars.length; i++) {
+        if (i < settledCount || chars[i] === " ") {
+          out += chars[i];
+        } else {
+          out += SCRAMBLE_GLYPHS[(i * 7 + frame * 3) % SCRAMBLE_GLYPHS.length];
         }
-      : {
-          bg: "#ECE8DF",
-          grid: "rgba(20, 20, 19, 0.055)",
-          rule: "rgba(20, 20, 19, 0.16)",
-          ink: "#141413",
-          muted: "#858178",
-          klein: "#0047FF",
-          pass: "#0B7A4B",
-          caution: "#C45500",
-          fault: "#D61F19",
-          skip: "#8C887E",
-        };
+      }
+      el.textContent = out;
+      if (frame < totalFrames) {
+        scrambleTimers.set(el, requestAnimationFrame(tick));
+      } else {
+        el.textContent = target;
+        scrambleTimers.delete(el);
+      }
+    }
+    scrambleTimers.set(el, requestAnimationFrame(tick));
+  }
+
+  // =========================================================================
+  // 主题极性与系统色彩偏好同步
+  // =========================================================================
+  const ISO_DARK_PALETTE = {
+    chamber: "#0B0E15",
+    slabTop: "#151A24",
+    slabLeft: "#0F131C",
+    slabRight: "#090C12",
+    baseTop: "#1F2635",
+    baseLeft: "#151A25",
+    baseRight: "#0B0E14",
+    ink: "#F2F5FA",
+    sub: "#B6C2D4",
+    code: "#8FA0B8",
+    guide: "rgba(242, 245, 250, 0.22)",
+    cobalt: "#2974FF",
+    cobaltLeft: "#1654CC",
+    cobaltRight: "#0E3B94",
+    warn: "#FFB020",
+    fail: "#FF4D42",
+    skip: "#687488",
+  };
+
+  function syncThemeUI() {
+    const dark = document.documentElement.getAttribute("data-theme") === "dark";
     const btn = document.getElementById("btn-theme");
     if (btn) btn.textContent = dark ? "亮底" : "暗底";
   }
@@ -131,38 +185,38 @@
     let saved = null;
     try { saved = localStorage.getItem("tongle-theme"); } catch (_) {}
     if (saved === "dark" || saved === "light") {
+      state.userPinnedTheme = true;
       document.documentElement.setAttribute("data-theme", saved);
-    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    } else if (mqlDark && mqlDark.matches) {
       document.documentElement.setAttribute("data-theme", "dark");
     }
-    refreshPalette();
+    syncThemeUI();
+
+    if (mqlDark && mqlDark.addEventListener) {
+      mqlDark.addEventListener("change", (ev) => {
+        if (!state.userPinnedTheme) {
+          document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
+          syncThemeUI();
+        }
+      });
+    }
 
     const btn = document.getElementById("btn-theme");
     if (btn) {
       btn.addEventListener("click", () => {
+        state.userPinnedTheme = true;
         const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
         const next = cur === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
         try { localStorage.setItem("tongle-theme", next); } catch (_) {}
-        refreshPalette();
+        syncThemeUI();
       });
     }
   }
 
-  function setBusy(on, statusMsg) {
-    state.busy = on;
-    ["btn-diagnose", "btn-peer-run", "btn-ts-ping", "btn-export-html"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.disabled = on;
-    });
-    const diagBtn = document.getElementById("btn-diagnose");
-    if (diagBtn) diagBtn.textContent = on ? "采样中…" : "重测一遍";
-    if (statusMsg) {
-      const env = document.getElementById("meta-env");
-      if (env) env.textContent = statusMsg;
-    }
-  }
-
+  // =========================================================================
+  // 业务数据推导：统一 L1–L5 模型与自动瓶颈聚焦
+  // =========================================================================
   function collectAllFindings(rep) {
     const map = {};
     if (!rep || !Array.isArray(rep.sections)) return map;
@@ -199,6 +253,663 @@
     return "info";
   }
 
+  function deriveModel(rep) {
+    const map = collectAllFindings(rep);
+    const sum = computeSummary(rep);
+    const osName = OS_LABELS[rep.os] || rep.os || "";
+
+    let headline = "全链路通了。";
+    let lead = "出口网卡、分流路由与组网通道均无冲突或拦截，跨设备可直接低延迟互联。";
+
+    if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
+      headline = "还没连上外网。";
+      lead = "本机没有可用的默认路由出口，请先连接校园 Wi-Fi 或插好网线并完成门户认证。";
+    } else if (map["proxy.ts_route_hijacked"]) {
+      headline = "代理抢走了组网流量。";
+      lead = "发往 Tailscale 100.64/10 的数据包正掉进代理 TUN 虚拟网卡。复制下方 L3 排除配置粘贴即可恢复。";
+    } else if (map["peer.proxy_arp"] && map["peer.proxy_arp"][0].severity === "fail") {
+      headline = "同网段被网关隔离了。";
+      lead = "校园网开启了网关 ARP 代答，局域网设备无法直接互访，请改用 Tailscale 虚拟组网 IP 连接。";
+    } else if (map["nat.udp_blocked"]) {
+      headline = "校园网封了 UDP 出站。";
+      lead = "P2P 打洞包被外网出口拦截，只能降级走 DERP 中继；若宿舍有线口提供公网 IPv6，插网线可直连。";
+    } else if (sum.fail > 0) {
+      headline = `链路受阻，${sum.fail} 处故障。`;
+      lead = "已在 L1–L5 协议栈中标出阻塞层，按下方标红章节的步骤逐条调整即可。";
+    } else if (map["nat.via_proxy"] && sum.warn === 1) {
+      headline = "能连，但代理开着。";
+      lead = "外网探测包正经过代理 TUN 网卡，暂时测不出学校真实 NAT 锥体；Tailscale 组网流量已正常绕过代理。";
+    } else if (map["tailscale.peer_relay_lan"]) {
+      headline = "同在学校，却绕了远路。";
+      lead = "两台设备同处校园网却走了异地 DERP 中继，多半是无线隔离或系统防火墙挡住了直连打洞。";
+    } else if (sum.warn > 0) {
+      headline = `基本畅通，${sum.warn} 处提醒。`;
+      lead = "基础连通正常；若远程桌面偶发卡顿或无法直连，请查看下方标黄提醒层。";
+    }
+
+    // L1: 物理出口
+    const l0 = {
+      code: "L1",
+      name: "物理出口",
+      sub: `${osName} ${rep.arch || ""}`.trim(),
+      sev: "info",
+      section: "netinfo",
+      summary: "读取本机默认出口网卡与 IPv4/IPv6 双栈地址状态",
+      metricVal: "待检测",
+      metricSub: "默认出口与双栈状态",
+    };
+    if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
+      l0.sev = "fail";
+      l0.name = "未联网";
+      l0.sub = "无默认路由";
+      l0.summary = "未检测到有效外网默认路由";
+      l0.metricVal = "离线 / 无路由";
+      l0.metricSub = "请先完成校园网联网认证";
+    } else if (map["netinfo.online"]) {
+      l0.sev = "ok";
+      const f = map["netinfo.online"][0];
+      const m = (f.title || "").match(/^已联网：出口网卡\s+(.+?)，网关\s+(.+)$/);
+      const nic = m ? truncateVisual(m[1], 14) : "已联网";
+      const v6 = map["netinfo.ipv6_public"] ? "公网 IPv6 畅通" : map["netinfo.ipv6_unreachable"] ? "IPv6 外网不通" : "仅 IPv4";
+      l0.name = nic;
+      l0.sub = v6;
+      l0.summary = f.title;
+      l0.metricVal = nic;
+      l0.metricSub = v6;
+    }
+
+    // L2: 校园网关与二层交换
+    const l1 = {
+      code: "L2",
+      name: "校园网关",
+      sub: "二层出口正常",
+      sev: l0.sev === "fail" ? "fail" : "ok",
+      section: "netinfo",
+      summary: "检测默认网关可达性与局域网同网段 ARP 隔离状态",
+    };
+    if (map["netinfo.online"]) {
+      const m = (map["netinfo.online"][0].title || "").match(/网关\s+(.+)$/);
+      if (m) l1.sub = `网关 ${m[1]}`;
+    }
+    if (map["peer.proxy_arp"]) {
+      const f = map["peer.proxy_arp"][0];
+      l1.sev = f.severity;
+      l1.name = f.severity === "fail" ? "ARP 代答隔离" : "网关代答";
+      l1.sub = f.severity === "fail" ? "同网段禁互访" : "三层部分放行";
+      l1.section = "peer";
+      l1.summary = f.title;
+    } else if (map["peer.l2_ok"]) {
+      l1.sev = "ok";
+      l1.name = "局域网直通";
+      l1.sub = map["peer.port_open"] ? "服务端口已通" : "二层无隔离";
+      l1.section = "peer";
+      l1.summary = map["peer.l2_ok"][0].title;
+    } else if (map["peer.arp_incomplete"]) {
+      l1.sev = "fail";
+      l1.name = "ARP 无应答";
+      l1.sub = "对端离线或隔离";
+      l1.section = "peer";
+      l1.summary = map["peer.arp_incomplete"][0].title;
+    }
+
+    // L1–L2 合并通栏副文（保持四色栏与五层栈严格映射）
+    const uplinkSev = (l0.sev === "fail" || l1.sev === "fail") ? "fail" : (l0.sev === "warn" || l1.sev === "warn") ? "warn" : l0.sev;
+    const uplinkVal = l1.sev === "fail" ? l1.name : l0.metricVal;
+    const uplinkSub = `${l0.metricSub} · ${l1.sub}`;
+
+    // L3: 代理与路由分流
+    const l2 = {
+      code: "L3",
+      name: "代理分流",
+      sub: "未开启 TUN",
+      sev: "ok",
+      section: "proxy",
+      summary: "检查 Clash / Mihomo / sing-box 是否抢占组网与内网路由",
+      metricVal: "原生直连",
+      metricSub: "未检测到代理 TUN 网卡",
+    };
+    let bypass = { active: false, sev: "ok", tag: "DIRECT // NO TUN" };
+
+    if (map["proxy.ts_route_hijacked"]) {
+      l2.sev = "fail";
+      l2.name = "TUN 抢占组网";
+      l2.sub = "100.64/10 被劫持";
+      l2.summary = map["proxy.ts_route_hijacked"][0].title;
+      l2.metricVal = "100.64/10 被抢";
+      l2.metricSub = "需添加 route-exclude-address";
+      bypass = { active: true, sev: "fail", tag: "100.64 HIJACKED" };
+    } else if (map["proxy.lan_captured"] || map["proxy.magicdns_fakeip"]) {
+      l2.sev = "warn";
+      l2.name = map["proxy.magicdns_fakeip"] ? "Fake-IP 污染" : "内网进代理";
+      l2.sub = "建议配置排除项";
+      l2.summary = (map["proxy.magicdns_fakeip"] || map["proxy.lan_captured"])[0].title;
+      l2.metricVal = l2.name;
+      l2.metricSub = "存在代理规则干扰风险";
+    } else if (map["proxy.endpoint_via_tun"]) {
+      const f = map["proxy.endpoint_via_tun"][0];
+      l2.sev = f.severity;
+      l2.name = f.severity === "warn" ? "打洞经 TUN" : "拆分路由正常";
+      l2.sub = f.severity === "warn" ? "影响直连率" : "组网已绕过";
+      l2.summary = f.title;
+      l2.metricVal = l2.name;
+      l2.metricSub = l2.sub;
+    } else if (map["proxy.tun_detected"]) {
+      const tun = map["proxy.tun_detected"][0].title.replace(/^检测到开启了代理 TUN 网卡：/, "");
+      const tunShort = truncateVisual(tun, 12);
+      l2.sev = "ok";
+      l2.name = tunShort;
+      l2.sub = map["proxy.ts_route_ok"] ? "100.64/10 已绕过" : "TUN 运行中";
+      l2.summary = map["proxy.tun_detected"][0].title;
+      l2.metricVal = `${tunShort} 分流`;
+      l2.metricSub = l2.sub;
+    }
+    if (map["proxy.ts_route_ok"] && bypass.sev !== "fail") {
+      bypass = { active: true, sev: "ok", tag: "100.64 BYPASS OK" };
+    }
+
+    // L4: NAT 传输锥体（严格归属传输边界层，不混入二层概念）
+    const l3 = {
+      code: "L4",
+      name: "NAT 锥体",
+      sub: "未探测",
+      sev: "skip",
+      section: "nat",
+      summary: "通过多台 STUN 服务器实测校园网 UDP 端口映射规律",
+      metricVal: "未探测",
+      metricSub: "STUN 映射未执行",
+    };
+    if (map["nat.no_nat"]) {
+      l3.sev = "ok"; l3.name = "公网无 NAT"; l3.sub = "开放直连"; l3.summary = map["nat.no_nat"][0].title;
+      l3.metricVal = "公网直通"; l3.metricSub = "UDP 出站无地址转换";
+    } else if (map["nat.easy"]) {
+      l3.sev = "ok"; l3.name = "容易打洞"; l3.sub = "锥型映射稳定"; l3.summary = map["nat.easy"][0].title;
+      l3.metricVal = "容易打洞 (Cone)"; l3.metricSub = "外部端口映射固定，利于直连";
+    } else if (map["nat.hard"]) {
+      l3.sev = "warn"; l3.name = "对称型 NAT"; l3.sub = "端口随机变化"; l3.summary = map["nat.hard"][0].title;
+      l3.metricVal = "对称型 NAT"; l3.metricSub = "外部端口随目标变化，打洞较难";
+    } else if (map["nat.udp_blocked"]) {
+      l3.sev = "fail"; l3.name = "UDP 被封锁"; l3.sub = "无法 P2P 打洞"; l3.summary = map["nat.udp_blocked"][0].title;
+      l3.metricVal = "UDP 出站被封"; l3.metricSub = "校园网阻断 STUN，仅能走中继";
+    } else if (map["nat.via_proxy"]) {
+      l3.sev = "warn"; l3.name = "代理已接管"; l3.sub = "关 TUN 测真实值"; l3.summary = map["nat.via_proxy"][0].title;
+      l3.metricVal = "代理接管跳过"; l3.metricSub = "关闭代理 TUN 后重测可得真实锥体";
+    } else if (map["nat.single_server"]) {
+      l3.sev = "info"; l3.name = "UDP 出站正常"; l3.sub = "单台 STUN 响应"; l3.summary = map["nat.single_server"][0].title;
+      l3.metricVal = "UDP 可通行"; l3.metricSub = "仅单台 STUN 返回，未比对端口规律";
+    }
+
+    // L5: Tailscale 组网层
+    const l4 = {
+      code: "L5",
+      name: "Tailscale",
+      sub: "未安装",
+      sev: "skip",
+      section: "tailscale",
+      summary: "检查虚拟组网状态、对端直连路径与 DERP 中继延迟",
+      metricVal: "未启用",
+      metricSub: "本机未安装客户端",
+    };
+    const directs = map["tailscale.peer_direct"] || [];
+    const relays = (map["tailscale.peer_relay"] || []).concat(map["tailscale.peer_relay_lan"] || []);
+    if (map["tailscale.not_running"]) {
+      l4.sev = "warn"; l4.name = "客户端未启动"; l4.sub = "请先登录连接"; l4.summary = map["tailscale.not_running"][0].title;
+      l4.metricVal = "未启动"; l4.metricSub = "启动客户端后点击重测";
+    } else if (map["tailscale.self"]) {
+      if (relays.length > 0) {
+        l4.sev = "warn";
+        l4.name = `${directs.length} 直连 / ${relays.length} 中继`;
+        l4.sub = map["tailscale.peer_relay_lan"] ? "同校流量绕中继" : "部分走 DERP";
+        l4.summary = relays[0].title;
+        l4.metricVal = l4.name;
+        l4.metricSub = l4.sub;
+      } else if (directs.length > 0) {
+        const rtt = findEvidence(directs[0], "rtt_ms");
+        l4.sev = "ok";
+        l4.name = `${directs.length} 台已直连`;
+        l4.sub = rtt ? `往返 ${rtt} ms` : "P2P 直连畅通";
+        l4.summary = directs[0].title;
+        l4.metricVal = rtt ? `${directs.length} 直连 · ${rtt}ms` : `${directs.length} 台 P2P 直连`;
+        l4.metricSub = "端到端加密直通无中继";
+      } else if (map["tailscale.health"]) {
+        l4.sev = "warn"; l4.name = "健康检查告警"; l4.sub = "查看状态提示"; l4.summary = map["tailscale.health"][0].title;
+        l4.metricVal = "状态告警"; l4.metricSub = "请查看 L5 组网章节详情";
+      } else if (map["tailscale.peer_idle"]) {
+        const idleCnt = map["tailscale.peer_idle"].length;
+        l4.sev = "info"; l4.name = `${idleCnt} 台在线空闲`; l4.sub = "可点发包实测"; l4.summary = map["tailscale.peer_idle"][0].title;
+        l4.metricVal = `${idleCnt} 台在线待机`; l4.metricSub = "可在实测台发包唤醒测延迟";
+      } else {
+        l4.sev = "info"; l4.name = "本机已入网"; l4.sub = map["tailscale.peer_offline"] ? "对端当前离线" : "暂无其他设备"; l4.summary = map["tailscale.self"][0].title;
+        l4.metricVal = "本机在线"; l4.metricSub = l4.sub;
+      }
+    }
+
+    const layers = [l0, l1, l2, l3, l4];
+
+    // 自动寻找最需要用户关注的协议层（优先 fail -> warn -> 最高活跃层 L5/L1）
+    let priorityIdx = layers.findIndex((x) => x.sev === "fail");
+    if (priorityIdx < 0) priorityIdx = layers.findIndex((x) => x.sev === "warn");
+    if (priorityIdx < 0) priorityIdx = l4.sev === "ok" ? 4 : 0;
+
+    return {
+      headline,
+      lead,
+      worst: worstSev(sum),
+      sum,
+      layers,
+      priorityIdx,
+      uplinkMetric: { val: uplinkVal, sub: uplinkSub, sev: uplinkSev },
+      bypass,
+    };
+  }
+
+  // =========================================================================
+  // 第一幕背景：60fps 同心数学脉冲刻度场 + 胶片微噪点（#tick-canvas）
+  // =========================================================================
+  const tickCanvas = document.getElementById("tick-canvas");
+  const heroStage = document.querySelector(".hero-stage");
+  const tctx = tickCanvas ? tickCanvas.getContext("2d") : null;
+  let tw = 0;
+  let th = 0;
+  let grainPattern = null;
+  let tickNodes = [];
+
+  function buildGrainPattern() {
+    if (!tctx) return;
+    const off = document.createElement("canvas");
+    off.width = 88;
+    off.height = 88;
+    const octx = off.getContext("2d");
+    if (!octx) return;
+    const img = octx.createImageData(88, 88);
+    const d = img.data;
+    let seed = 0x5f3759df;
+    for (let i = 0; i < d.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 0xff;
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 8;
+    }
+    octx.putImageData(img, 0, 0);
+    grainPattern = tctx.createPattern(off, "repeat");
+  }
+
+  function layoutTickField() {
+    if (!tickCanvas || !heroStage || !tctx) return;
+    const rect = heroStage.getBoundingClientRect();
+    tw = Math.max(320, Math.round(rect.width));
+    th = Math.max(420, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    tickCanvas.width = Math.round(tw * dpr);
+    tickCanvas.height = Math.round(th * dpr);
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!grainPattern) buildGrainPattern();
+
+    tickNodes = [];
+    const ox = tw * 1.12;
+    const oy = th * 0.5;
+    const rMin = tw * 0.22;
+    const rMax = Math.hypot(tw * 1.2, th * 0.9);
+    const ringStep = 46;
+
+    for (let r = rMin; r <= rMax; r += ringStep) {
+      const dTheta = 29 / r;
+      const maxAngle = Math.atan2(th * 0.78, tw * 0.35);
+      for (let ang = Math.PI - maxAngle; ang <= Math.PI + maxAngle; ang += dTheta) {
+        const x = ox + Math.cos(ang) * r;
+        const y = oy + Math.sin(ang) * r;
+        if (x < -10 || x > tw + 10 || y < 14 || y > th - 14) continue;
+        tickNodes.push({ x, y, r, phase: r * 0.012 + ang * 3.1 });
+      }
+    }
+    drawTickFrame(0);
+  }
+
+  function drawTickFrame(now) {
+    if (!tctx || tw === 0 || th === 0) return;
+    const t = state.motionPaused ? 1.4 : now * 0.001;
+    tctx.clearRect(0, 0, tw, th);
+
+    // 严格遵守三态语义色：电蓝 / 琥珀 / 朱砂红（不混入杂色）
+    const worst = state.telemetry ? state.telemetry.worst : "info";
+    const secondaryPulse = worst === "fail" ? "#FF453A" : worst === "warn" ? "#FFB020" : "#1668FF";
+
+    tctx.lineWidth = 1.5;
+
+    for (let i = 0; i < tickNodes.length; i++) {
+      const n = tickNodes[i];
+      const wave = Math.sin(n.r * 0.015 - t * 1.65 + Math.sin(n.phase) * 0.6);
+      // 正文阅读区自动柔化刻度亮度，防止亮色刻度线切穿小字
+      const inTextZone = tw > 900 ? (n.x < tw * 0.44 && n.y > 140 && n.y < th - 60) : (n.y < 380);
+      let ptr = 0;
+      if (state.pointer.active) {
+        const dist = Math.hypot(n.x - state.pointer.x, n.y - state.pointer.y);
+        if (dist < 145) ptr = 1 - dist / 145;
+      }
+
+      if (!inTextZone && (wave > 0.97 || ptr > 0.58)) {
+        tctx.strokeStyle = ptr > 0.58 ? "#1668FF" : (i % 6 === 0 ? secondaryPulse : "#1668FF");
+        const h = ptr > 0.58 ? 22 : 19;
+        tctx.beginPath();
+        tctx.moveTo(n.x, n.y - h / 2);
+        tctx.lineTo(n.x, n.y + h / 2);
+        tctx.stroke();
+      } else {
+        const damp = inTextZone ? 0.45 : 1;
+        const alpha = (0.11 + Math.max(0, wave) * 0.16 + ptr * 0.32) * damp;
+        tctx.strokeStyle = `rgba(142, 154, 174, ${alpha.toFixed(3)})`;
+        tctx.beginPath();
+        tctx.moveTo(n.x, n.y - 7.5);
+        tctx.lineTo(n.x, n.y + 7.5);
+        tctx.stroke();
+      }
+    }
+
+    if (grainPattern) {
+      tctx.fillStyle = grainPattern;
+      tctx.fillRect(0, 0, tw, th);
+    }
+
+    if (!state.motionPaused) {
+      requestAnimationFrame(drawTickFrame);
+    }
+  }
+
+  function initTickFieldEvents() {
+    if (!heroStage || !tickCanvas) return;
+    if ("ResizeObserver" in window) {
+      const ro = new ResizeObserver(() => layoutTickField());
+      ro.observe(heroStage);
+    }
+    window.addEventListener("resize", layoutTickField);
+
+    heroStage.addEventListener("mousemove", (ev) => {
+      const rect = heroStage.getBoundingClientRect();
+      state.pointer.x = ev.clientX - rect.left;
+      state.pointer.y = ev.clientY - rect.top;
+      state.pointer.active = true;
+      if (state.motionPaused) drawTickFrame(0);
+    });
+    heroStage.addEventListener("mouseleave", () => {
+      state.pointer.active = false;
+      if (state.motionPaused) drawTickFrame(0);
+    });
+
+    const motionBtn = document.getElementById("btn-motion");
+    if (motionBtn) {
+      const syncMotionLabel = () => {
+        motionBtn.textContent = state.motionPaused ? "恢复脉冲" : "暂停脉冲";
+      };
+      syncMotionLabel();
+      motionBtn.addEventListener("click", (ev) => {
+        if (ev.detail > 0) motionBtn.blur();
+        state.motionPaused = !state.motionPaused;
+        syncMotionLabel();
+        if (!state.motionPaused) requestAnimationFrame(drawTickFrame);
+      });
+    }
+
+    layoutTickField();
+    if (!state.motionPaused) requestAnimationFrame(drawTickFrame);
+  }
+
+  // =========================================================================
+  // 第一幕右翼：融合式暗底等轴测五层硬件/协议分解图（#iso-svg）
+  // =========================================================================
+  function sevHex(sev) {
+    switch (sev) {
+      case "ok":
+      case "info":
+        return ISO_DARK_PALETTE.cobalt;
+      case "warn":
+        return ISO_DARK_PALETTE.warn;
+      case "fail":
+        return ISO_DARK_PALETTE.fail;
+      default:
+        return ISO_DARK_PALETTE.skip;
+    }
+  }
+
+  function renderSlabMotif(idx, cx, cy, layer) {
+    const P = ISO_DARK_PALETTE;
+    const ik = P.ink;
+    const cb = P.cobalt;
+    const fl = P.fail;
+    const wn = P.warn;
+
+    if (idx === 0) {
+      return `
+        <polygon points="${cx},${cy - 21} ${cx + 40},${cy} ${cx},${cy + 21} ${cx - 40},${cy}" fill="none" stroke="${ik}" stroke-width="1.25"/>
+        <polygon points="${cx - 15},${cy - 2} ${cx - 2},${cy - 9} ${cx + 11},${cy - 2} ${cx - 2},${cy + 5}" fill="${layer.sev === "fail" ? fl : cb}"/>
+        <line x1="${cx + 11}" y1="${cy + 5}" x2="${cx + 27}" y2="${cy + 13}" stroke="${ik}" stroke-width="1.4"/>
+      `;
+    }
+    if (idx === 1) {
+      if (layer.sev === "fail") {
+        return `<polygon points="${cx - 36},${cy - 17} ${cx + 36},${cy + 19} ${cx + 36},${cy + 3} ${cx - 36},${cy - 33}" fill="${fl}" fill-opacity="0.88" stroke="${ik}" stroke-width="1.3"/>`;
+      }
+      return `
+        <line x1="${cx - 34}" y1="${cy}" x2="${cx + 34}" y2="${cy}" stroke="${ik}" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <circle cx="${cx - 19}" cy="${cy - 8}" r="3" fill="${cb}"/>
+        <circle cx="${cx}" cy="${cy}" r="3" fill="${cb}"/>
+        <circle cx="${cx + 19}" cy="${cy + 8}" r="3" fill="${cb}"/>
+      `;
+    }
+    if (idx === 2) {
+      const c = layer.sev === "fail" ? fl : layer.sev === "warn" ? wn : cb;
+      return `
+        <polygon points="${cx - 11},${cy - 22} ${cx + 42},${cy + 4} ${cx + 26},${cy + 12} ${cx - 26},${cy - 14}" fill="${c}" fill-opacity="0.24" stroke="${c}" stroke-width="1.35"/>
+        <polygon points="${cx - 30},${cy - 11} ${cx + 22},${cy + 15} ${cx + 9},${cy + 22} ${cx - 43},${cy - 4}" fill="none" stroke="${ik}" stroke-width="1.2"/>
+      `;
+    }
+    if (idx === 3) {
+      if (layer.sev === "fail") {
+        return `
+          <line x1="${cx - 22}" y1="${cy - 11}" x2="${cx + 22}" y2="${cy + 11}" stroke="${fl}" stroke-width="2.2"/>
+          <line x1="${cx + 22}" y1="${cy - 11}" x2="${cx - 22}" y2="${cy + 11}" stroke="${fl}" stroke-width="2.2"/>
+        `;
+      }
+      const rx = layer.sev === "warn" ? 15 : 29;
+      const ry = layer.sev === "warn" ? 7.5 : 14.5;
+      const c = layer.sev === "warn" ? wn : cb;
+      return `<polygon points="${cx},${cy - ry} ${cx + rx},${cy} ${cx},${cy + ry} ${cx - rx},${cy}" fill="${c}" fill-opacity="0.25" stroke="${c}" stroke-width="1.6"/>`;
+    }
+    const topInk = "#FFFFFF";
+    return `
+      <circle cx="${cx - 26}" cy="${cy}" r="3.8" fill="${topInk}"/>
+      <circle cx="${cx + 26}" cy="${cy}" r="3.8" fill="${topInk}"/>
+      <circle cx="${cx}" cy="${cy - 13}" r="3.2" fill="${topInk}"/>
+      <line x1="${cx - 26}" y1="${cy}" x2="${cx + 26}" y2="${cy}" stroke="${topInk}" stroke-width="1.5" ${layer.sev === "warn" ? 'stroke-dasharray="3 3"' : ""}/>
+      <line x1="${cx - 26}" y1="${cy}" x2="${cx}" y2="${cy - 13}" stroke="${topInk}" stroke-width="1.15"/>
+      <line x1="${cx + 26}" y1="${cy}" x2="${cx}" y2="${cy - 13}" stroke="${topInk}" stroke-width="1.15"/>
+    `;
+  }
+
+  function renderIsometricStack(model) {
+    const svg = document.getElementById("iso-svg");
+    if (!svg || !model) return;
+    const P = ISO_DARK_PALETTE;
+
+    const bypassTag = document.getElementById("plate-bypass-tag");
+    if (bypassTag && model.bypass) {
+      bypassTag.textContent = model.bypass.tag;
+      bypassTag.style.color = model.bypass.sev === "fail" ? P.fail : model.bypass.active ? "#78A9FF" : "";
+    }
+
+    const cx = 180;
+    const rx = 82;
+    const ry = 41;
+    const dz = 12;
+    const cys = [364, 293, 222, 151, 80]; // L1 底 -> L5 顶
+    const activeFocus = state.hoverLayer >= 0 ? state.hoverLayer : state.selectedLayer;
+
+    const parts = [];
+
+    // 垂直等轴测投影导轨
+    for (const c of [{ x: cx - rx, dy: 0 }, { x: cx + rx, dy: 0 }, { x: cx, dy: -ry }]) {
+      parts.push(`<line x1="${c.x}" y1="${cys[4] + c.dy}" x2="${c.x}" y2="${cys[0] + c.dy}" stroke="${P.guide}" stroke-width="1" stroke-dasharray="3 4"/>`);
+    }
+
+    // 左侧 100.64/10 组网绕行旁路导管
+    if (model.bypass && model.bypass.active) {
+      const bCol = model.bypass.sev === "fail" ? P.fail : P.cobalt;
+      const targetY = model.bypass.sev === "fail" ? cys[2] : cys[4];
+      const pathD = `M ${cx - rx} ${cys[0]} L 48 ${cys[0]} L 48 ${targetY} L ${cx - rx} ${targetY}`;
+      const midY = Math.round((cys[0] + targetY) / 2);
+      parts.push(`
+        <path d="${pathD}" fill="none" stroke="${bCol}" stroke-width="1.8" stroke-opacity="0.35"/>
+        <path class="iso-packet" d="${pathD}" fill="none" stroke="${bCol}" stroke-width="2" stroke-dasharray="6 8"/>
+        <rect x="20" y="${midY - 10}" width="56" height="19" fill="${P.chamber}" stroke="${bCol}" stroke-width="1.2"/>
+        <text x="48" y="${midY + 3.5}" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="10.5" font-weight="700">100.64</text>
+      `);
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const cy = cys[i];
+      const layer = model.layers[i];
+      const isActive = activeFocus === i;
+
+      if (i > 0) {
+        const prev = model.layers[i - 1];
+        const segCol = (prev.sev === "fail" || layer.sev === "fail") ? P.fail
+          : (prev.sev === "warn" || layer.sev === "warn") ? P.warn : P.cobalt;
+        parts.push(`
+          <line x1="${cx}" y1="${cys[i - 1] - 11}" x2="${cx}" y2="${cy + dz + 8}" stroke="${segCol}" stroke-width="1.8" stroke-dasharray="4 4" class="iso-packet"/>
+        `);
+      }
+
+      let topFill = P.slabTop;
+      let leftFill = P.slabLeft;
+      let rightFill = P.slabRight;
+      let strokeCol = "rgba(242, 245, 250, 0.72)";
+
+      if (layer.sev === "fail") {
+        strokeCol = P.fail;
+      } else if (layer.sev === "warn") {
+        strokeCol = P.warn;
+      } else if (i === 4 && layer.sev === "ok") {
+        topFill = P.cobalt;
+        leftFill = P.cobaltLeft;
+        rightFill = P.cobaltRight;
+        strokeCol = "#8AB4FF";
+      } else if (i === 0) {
+        topFill = P.baseTop;
+        leftFill = P.baseLeft;
+        rightFill = P.baseRight;
+      }
+
+      if (isActive && layer.sev !== "fail" && layer.sev !== "warn") {
+        strokeCol = "#6CA2FF";
+      }
+
+      const pN = `${cx},${cy - ry}`;
+      const pE = `${cx + rx},${cy}`;
+      const pS = `${cx},${cy + ry}`;
+      const pW = `${cx - rx},${cy}`;
+      const leftFace = `${cx - rx},${cy} ${cx},${cy + ry} ${cx},${cy + ry + dz} ${cx - rx},${cy + dz}`;
+      const rightFace = `${cx},${cy + ry} ${cx + rx},${cy} ${cx + rx},${cy + dz} ${cx},${cy + ry + dz}`;
+
+      const mk = MARKS[layer.sev] || MARKS.info;
+      const badgeColor = sevHex(layer.sev);
+      const titleColor = layer.sev === "fail" ? "#FF5C52"
+        : layer.sev === "warn" ? "#FFB833"
+        : P.ink;
+
+      // 放大右侧引出标注字号并保持告警层最高视觉亮度（无对比度倒挂）
+      parts.push(`
+        <g class="iso-layer ${isActive ? "active" : ""}" data-idx="${i}" tabindex="0" role="button" aria-label="${esc(layer.code + " " + layer.name + "：" + layer.sub)}">
+          <polygon points="${leftFace}" fill="${leftFill}" stroke="${strokeCol}" stroke-width="1.4" stroke-linejoin="round"/>
+          <polygon points="${rightFace}" fill="${rightFill}" stroke="${strokeCol}" stroke-width="1.4" stroke-linejoin="round"/>
+          <polygon class="slab-top" points="${pN} ${pE} ${pS} ${pW}" fill="${topFill}" stroke="${strokeCol}" stroke-width="1.5" stroke-linejoin="round"/>
+          ${renderSlabMotif(i, cx, cy, layer)}
+          <line x1="${cx + rx + 4}" y1="${cy}" x2="306" y2="${cy}" stroke="${isActive ? "#6CA2FF" : P.guide}" stroke-width="1.2"/>
+          <text x="313" y="${cy + 3.5}" fill="${badgeColor}" font-family="monospace" font-size="11.5" font-weight="700">${mk.ch}</text>
+          <text x="329" y="${cy + 3.5}" fill="${P.code}" font-family="monospace" font-size="11.5" font-weight="700">${esc(layer.code)}</text>
+          <text x="352" y="${cy + 4}" fill="${titleColor}" font-size="13.5" font-weight="800">${esc(truncateVisual(layer.name, 16))}</text>
+          <text x="329" y="${cy + 21}" fill="${P.sub}" font-size="12">${esc(truncateVisual(layer.sub, 22))}</text>
+        </g>
+      `);
+    }
+
+    svg.innerHTML = parts.join("");
+
+    svg.querySelectorAll(".iso-layer").forEach((g) => {
+      const idx = Number(g.getAttribute("data-idx"));
+      g.addEventListener("mouseenter", () => {
+        state.hoverLayer = idx;
+        updateLayerFocus(idx);
+      });
+      g.addEventListener("mouseleave", () => {
+        state.hoverLayer = -1;
+        updateLayerFocus(state.selectedLayer);
+      });
+      const activate = () => {
+        state.selectedLayer = idx;
+        updateLayerFocus(idx);
+        renderIsometricStack(state.telemetry);
+        scrollToChapter(state.telemetry.layers[idx].section);
+      };
+      g.addEventListener("click", activate);
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          activate();
+        }
+      });
+    });
+  }
+
+  function updateLayerFocus(idx) {
+    const box = document.getElementById("focus-readout");
+    const codeEl = document.getElementById("focus-code");
+    const stateEl = document.getElementById("focus-state");
+    const nameEl = document.getElementById("focus-name");
+    const heroFocusBtn = document.getElementById("btn-hero-focus");
+
+    if (!box || !codeEl || !stateEl || !nameEl) return;
+
+    if (state.busy) {
+      box.setAttribute("data-sev", "info");
+      codeEl.textContent = "L1–L5 // 采样中";
+      stateEl.textContent = "□ 并发探测";
+      nameEl.textContent = "正在只读扫描本机五层协议状态…";
+      return;
+    }
+
+    if (!state.telemetry) return;
+
+    const effectiveIdx = idx >= 0 ? idx : state.telemetry.priorityIdx;
+    const l = state.telemetry.layers[effectiveIdx] || state.telemetry.layers[0];
+    const mk = MARKS[l.sev] || MARKS.info;
+    box.setAttribute("data-sev", l.sev);
+    codeEl.textContent = `${l.code} // ${l.section.toUpperCase()}`;
+    stateEl.textContent = `${mk.ch} ${mk.word}`;
+    nameEl.textContent = `${l.name} — ${l.sub}`;
+
+    if (heroFocusBtn) {
+      const pLayer = state.telemetry.layers[state.telemetry.priorityIdx];
+      if (pLayer && pLayer.sev === "fail") {
+        heroFocusBtn.textContent = `定位 ${pLayer.code} 阻塞与修复步骤`;
+      } else if (pLayer && pLayer.sev === "warn") {
+        heroFocusBtn.textContent = `查看 ${pLayer.code} 提醒详情`;
+      } else {
+        heroFocusBtn.textContent = "查看完整诊断单";
+      }
+    }
+  }
+
+  // =========================================================================
+  // 诊断章节（统一按 L1->L5 顺序展示）、目录高亮与四色极性通栏
+  // =========================================================================
+  function sortedSections(rep) {
+    return (rep.sections || []).slice().sort((a, b) => {
+      const oa = (CHECK_META[a.check_id] || { order: 99 }).order;
+      const ob = (CHECK_META[b.check_id] || { order: 99 }).order;
+      return oa - ob;
+    });
+  }
+
   function formatInlineCommands(text) {
     return esc(text).replace(/`([^`]+)`/g, (_, inner) => {
       return `<code class="inline-cmd" title="点击复制" data-copy="${inner}">${inner}</code>`;
@@ -211,7 +922,7 @@
     if (nl > 0) {
       const lead = raw.slice(0, nl).trim();
       const code = raw.slice(nl + 1).replace(/\s+$/, "");
-      const lang = code.trim().startsWith('"') ? "sing-box 配置" : "Clash / Mihomo 配置";
+      const lang = code.trim().startsWith('"') ? "sing-box 排除配置" : "Clash / Mihomo 排除配置";
       return `
         <div>${formatInlineCommands(lead)}</div>
         <div class="code-block">
@@ -225,604 +936,35 @@
     return `<div>${formatInlineCommands(raw)}</div>`;
   }
 
-  // Build conversational human headline + 5-station signal model
-  function deriveModel(rep) {
-    const map = collectAllFindings(rep);
-    const sum = computeSummary(rep);
-    const osName = OS_LABELS[rep.os] || rep.os || "";
-
-    // Human headline grounded in exact bottleneck
-    let headline = "通了。";
-    let lead = "网卡、路由和组网通道都没发现打架或拦截，多设备可以直接互联。";
-
-    if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
-      headline = "还没连上网。";
-      lead = "系统里没有可用的外网出口，请先连好校园 Wi-Fi 或插好网线并完成认证。";
-    } else if (map["proxy.ts_route_hijacked"]) {
-      headline = "代理把组网流量抢走了。";
-      lead = "发往 Tailscale 虚拟网的包正掉进代理 TUN 网卡里。把下面那段排除配置粘进代理软件就能通。";
-    } else if (map["peer.proxy_arp"] && map["peer.proxy_arp"][0].severity === "fail") {
-      headline = "同网段被学校网关拦了。";
-      lead = "校园网开启了网关 ARP 代答（设备隔离），局域网没法直接互连，请改走 Tailscale 组网地址。";
-    } else if (map["nat.udp_blocked"]) {
-      headline = "学校封了 UDP 出站。";
-      lead = "P2P 打洞包发不出去，设备之间只能走中继转发；如果宿舍有线网有 IPv6，插网线会快很多。";
-    } else if (sum.fail > 0) {
-      headline = `卡住了，有 ${sum.fail} 处阻塞。`;
-      lead = "已经定位到具体卡在哪一跳，照着下面标红条目的步骤改就行。";
-    } else if (map["nat.via_proxy"] && sum.warn === 1) {
-      headline = "能连，但代理开着。";
-      lead = "外网探测包正经过代理 TUN 网卡，暂时测不出学校真实的 NAT 类型；不过 Tailscale 虚拟通道已正常分流。";
-    } else if (map["tailscale.peer_relay_lan"]) {
-      headline = "同在学校，却绕了远路。";
-      lead = "两台设备明明在同一个校园网，流量却绕去远程中继了，多半是校园 Wi-Fi 隔离或防火墙挡了打洞包。";
-    } else if (sum.warn > 0) {
-      headline = `能用，有 ${sum.warn} 处小隐患。`;
-      lead = "基础连通没问题；如果感觉远程桌面延迟偏高或打洞不稳，可以核对下面的提醒项。";
+  function sectionWorstSev(sec) {
+    let hasWarn = false;
+    let hasOk = false;
+    for (const f of sec.findings || []) {
+      if (f.severity === "fail") return "fail";
+      if (f.severity === "warn") hasWarn = true;
+      if (f.severity === "ok") hasOk = true;
     }
-
-    // 5 stations along the signal bench
-    let s0 = { code: "01", name: "本机网卡", sub: `${osName} ${rep.arch || ""}`.trim(), sev: "info", section: "netinfo", summary: "读取本机出口网卡与 IPv6 状态" };
-    if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
-      s0.sev = "fail";
-      s0.name = "未联网";
-      s0.sub = "无默认出口";
-      s0.summary = "未检测到有效默认路由";
-    } else if (map["netinfo.online"]) {
-      s0.sev = "ok";
-      const f = map["netinfo.online"][0];
-      const m = (f.title || "").match(/^已联网：出口网卡\s+(.+?)，网关\s+(.+)$/);
-      s0.name = m ? truncateVisual(m[1], 14) : "已联网";
-      s0.sub = map["netinfo.ipv6_public"] ? "公网 IPv6 畅通" : map["netinfo.ipv6_unreachable"] ? "IPv6 不通外网" : "仅 IPv4";
-      s0.summary = f.title;
-    }
-
-    let s1 = { code: "02", name: "校园网关", sub: "出口路由正常", sev: s0.sev === "fail" ? "fail" : "ok", section: "netinfo", summary: "校园网二层网关与同网段互通状态" };
-    if (map["netinfo.online"]) {
-      const m = (map["netinfo.online"][0].title || "").match(/网关\s+(.+)$/);
-      if (m) s1.sub = `网关 ${m[1]}`;
-    }
-    if (map["peer.proxy_arp"]) {
-      const f = map["peer.proxy_arp"][0];
-      s1.sev = f.severity;
-      s1.name = f.severity === "fail" ? "网关代答隔离" : "ARP 代答";
-      s1.sub = f.severity === "fail" ? "局域网被拦截" : "三层部分放行";
-      s1.section = "peer";
-      s1.summary = f.title;
-    } else if (map["peer.l2_ok"]) {
-      s1.sev = "ok";
-      s1.name = "局域网直通";
-      s1.sub = map["peer.port_open"] ? "服务端口可达" : "二层未被隔离";
-      s1.section = "peer";
-      s1.summary = map["peer.l2_ok"][0].title;
-    } else if (map["peer.arp_incomplete"]) {
-      s1.sev = "fail";
-      s1.name = "ARP 无应答";
-      s1.sub = "对端离线或隔离";
-      s1.section = "peer";
-      s1.summary = map["peer.arp_incomplete"][0].title;
-    }
-
-    let s2 = { code: "03", name: "代理分流", sub: "未开 TUN", sev: "ok", section: "proxy", summary: "检查 Clash / Mihomo / sing-box 是否抢占组网路由" };
-    let bypassArc = { active: false, sev: "ok", label: "" };
-    if (map["proxy.ts_route_hijacked"]) {
-      s2.sev = "fail";
-      s2.name = "TUN 劫持";
-      s2.sub = "100.64/10 被抢";
-      s2.summary = map["proxy.ts_route_hijacked"][0].title;
-      bypassArc = { active: true, sev: "fail", label: "100.64/10 被代理截获" };
-    } else if (map["proxy.lan_captured"] || map["proxy.magicdns_fakeip"]) {
-      s2.sev = "warn";
-      s2.name = map["proxy.magicdns_fakeip"] ? "Fake-IP 污染" : "内网进代理";
-      s2.sub = "建议调整排除项";
-      s2.summary = (map["proxy.magicdns_fakeip"] || map["proxy.lan_captured"])[0].title;
-    } else if (map["proxy.endpoint_via_tun"]) {
-      const f = map["proxy.endpoint_via_tun"][0];
-      s2.sev = f.severity;
-      s2.name = f.severity === "warn" ? "出口走 TUN" : "拆分路由";
-      s2.sub = f.severity === "warn" ? "打洞包经过代理" : "组网已正常绕过";
-      s2.summary = f.title;
-    } else if (map["proxy.tun_detected"]) {
-      const tun = map["proxy.tun_detected"][0].title.replace(/^检测到开启了代理 TUN 网卡：/, "");
-      s2.sev = "ok";
-      s2.name = truncateVisual(tun, 12);
-      s2.sub = map["proxy.ts_route_ok"] ? "组网流量已绕过" : "已开启代理 TUN";
-      s2.summary = map["proxy.tun_detected"][0].title;
-    }
-    if (map["proxy.ts_route_ok"] && bypassArc.sev !== "fail") {
-      bypassArc = { active: true, sev: "ok", label: "100.64/10 虚拟通道直通" };
-    }
-
-    let s3 = { code: "04", name: "NAT 打洞", sub: "未探测", sev: "skip", section: "nat", summary: "探测校园网 UDP 出站与公网端口映射规律" };
-    if (map["nat.no_nat"]) {
-      s3.sev = "ok"; s3.name = "公网无 NAT"; s3.sub = "直连极佳"; s3.summary = map["nat.no_nat"][0].title;
-    } else if (map["nat.easy"]) {
-      s3.sev = "ok"; s3.name = "容易打洞"; s3.sub = "端口映射固定"; s3.summary = map["nat.easy"][0].title;
-    } else if (map["nat.hard"]) {
-      s3.sev = "warn"; s3.name = "对称型 NAT"; s3.sub = "打洞较难"; s3.summary = map["nat.hard"][0].title;
-    } else if (map["nat.udp_blocked"]) {
-      s3.sev = "fail"; s3.name = "UDP 被封"; s3.sub = "只能走中继"; s3.summary = map["nat.udp_blocked"][0].title;
-    } else if (map["nat.via_proxy"]) {
-      s3.sev = "warn"; s3.name = "代理已跳过"; s3.sub = "关 TUN 测真实值"; s3.summary = map["nat.via_proxy"][0].title;
-    } else if (map["nat.single_server"]) {
-      s3.sev = "info"; s3.name = "UDP 可通"; s3.sub = "单台服务器响应"; s3.summary = map["nat.single_server"][0].title;
-    }
-
-    let s4 = { code: "05", name: "Tailscale", sub: "未安装", sev: "skip", section: "tailscale", summary: "组网对端直连、中继与延迟状态" };
-    const directs = map["tailscale.peer_direct"] || [];
-    const relays = (map["tailscale.peer_relay"] || []).concat(map["tailscale.peer_relay_lan"] || []);
-    if (map["tailscale.not_running"]) {
-      s4.sev = "warn"; s4.name = "Tailscale 未开"; s4.sub = "请启动客户端"; s4.summary = map["tailscale.not_running"][0].title;
-    } else if (map["tailscale.self"]) {
-      if (relays.length > 0) {
-        s4.sev = "warn";
-        s4.name = `${directs.length} 直连 / ${relays.length} 中继`;
-        s4.sub = map["tailscale.peer_relay_lan"] ? "同校却绕中继" : "走 DERP 转发";
-        s4.summary = relays[0].title;
-      } else if (directs.length > 0) {
-        const rtt = findEvidence(directs[0], "rtt_ms");
-        s4.sev = "ok";
-        s4.name = `${directs.length} 台已直连`;
-        s4.sub = rtt ? `往返 ${rtt} ms` : "P2P 直连畅通";
-        s4.summary = directs[0].title;
-      } else if (map["tailscale.health"]) {
-        s4.sev = "warn"; s4.name = "客户端告警"; s4.sub = "查看健康提示"; s4.summary = map["tailscale.health"][0].title;
-      } else if (map["tailscale.peer_idle"]) {
-        s4.sev = "info"; s4.name = "在线空闲"; s4.sub = "可点测真实延迟"; s4.summary = map["tailscale.peer_idle"][0].title;
-      } else {
-        s4.sev = "info"; s4.name = "本机已就绪"; s4.sub = map["tailscale.peer_offline"] ? "对端当前离线" : "暂无其他设备"; s4.summary = map["tailscale.self"][0].title;
-      }
-    }
-
-    return {
-      headline,
-      lead,
-      worst: worstSev(sum),
-      sum,
-      stations: [s0, s1, s2, s3, s4],
-      bypassArc,
-    };
+    if (hasWarn) return "warn";
+    if (hasOk) return "ok";
+    return "info";
   }
 
-  // =========================================================================
-  // 60fps Interactive HTML5 <canvas> Signal Oscilloscope & Topology Bench
-  // =========================================================================
-  const canvas = document.getElementById("signal-canvas");
-  const canvasWrap = document.getElementById("canvas-wrap");
-  const stationsLayer = document.getElementById("stations-layer");
-  let ctx2d = canvas ? canvas.getContext("2d") : null;
-  let cw = 0;
-  let ch = 0;
-  let stationCoords = [];
-
-  function sevHex(sev) {
-    switch (sev) {
-      case "ok": return palette.pass;
-      case "info": return palette.klein;
-      case "warn": return palette.caution;
-      case "fail": return palette.fault;
-      default: return palette.skip;
-    }
+  function updatePolarityMark(id, sev) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const mk = MARKS[sev] || MARKS.info;
+    el.textContent = mk.ch;
+    el.setAttribute("data-sev", sev);
   }
 
-  function layoutStage() {
-    if (!canvas || !canvasWrap || !ctx2d) return;
-    const rect = canvasWrap.getBoundingClientRect();
-    cw = Math.max(300, rect.width);
-    ch = Math.max(260, rect.height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(cw * dpr);
-    canvas.height = Math.round(ch * dpr);
-    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const padX = Math.max(54, cw * 0.11);
-    const usableW = cw - padX * 2;
-    const baseY = Math.round(ch * 0.52);
-    stationCoords = [0, 1, 2, 3, 4].map((i) => ({
-      x: padX + (usableW * i) / 4,
-      y: baseY,
-    }));
-    positionStationPins();
-  }
-
-  function renderStationPins() {
-    if (!stationsLayer || !state.telemetry) return;
-    stationsLayer.innerHTML = state.telemetry.stations.map((st, idx) => `
-      <button type="button" class="station-pin ${state.selectedIdx === idx ? "selected" : ""}" data-idx="${idx}">
-        <span class="pin-index">${esc(st.code)}</span>
-        <span class="pin-name">${esc(st.name)}</span>
-        <span class="pin-sub">${esc(st.sub)}</span>
-      </button>
-    `).join("");
-
-    stationsLayer.querySelectorAll(".station-pin").forEach((btn) => {
-      const idx = Number(btn.getAttribute("data-idx"));
-      btn.addEventListener("mouseenter", () => {
-        state.hoverIdx = idx;
-        updateFocusReadout(idx);
-      });
-      btn.addEventListener("mouseleave", () => {
-        state.hoverIdx = -1;
-        updateFocusReadout(state.selectedIdx);
-      });
-      btn.addEventListener("click", () => {
-        state.selectedIdx = idx;
-        stationsLayer.querySelectorAll(".station-pin").forEach((b, j) => b.classList.toggle("selected", j === idx));
-        updateFocusReadout(idx);
-        const st = state.telemetry.stations[idx];
-        if (st) scrollToChapter(st.section);
-      });
-    });
-    positionStationPins();
-  }
-
-  function positionStationPins() {
-    if (!stationsLayer || stationCoords.length === 0) return;
-    const pins = stationsLayer.querySelectorAll(".station-pin");
-    pins.forEach((pin, idx) => {
-      const pt = stationCoords[idx];
-      if (!pt) return;
-      pin.style.left = `${pt.x}px`;
-      pin.style.top = `${pt.y + 22}px`;
-    });
-  }
-
-  function updateFocusReadout(idx) {
-    const nameEl = document.getElementById("focus-name");
-    const detailEl = document.getElementById("focus-detail");
-    if (!nameEl || !detailEl || !state.telemetry) return;
-    if (idx >= 0 && state.telemetry.stations[idx]) {
-      const st = state.telemetry.stations[idx];
-      nameEl.textContent = `${st.code} ${st.name}`;
-      detailEl.textContent = st.summary;
-    } else {
-      nameEl.textContent = state.busy ? "正在实时采样" : "信号拓扑总览";
-      detailEl.textContent = state.busy ? "正在并发探测本机各层路由与连通状态…" : "悬停查看单跳状态，点击任意站点定位右侧详情";
-    }
-  }
-
-  function drawCornerCross(x, y) {
-    ctx2d.beginPath();
-    ctx2d.moveTo(x - 5, y);
-    ctx2d.lineTo(x + 5, y);
-    ctx2d.moveTo(x, y - 5);
-    ctx2d.lineTo(x, y + 5);
-    ctx2d.stroke();
-  }
-
-  function drawStageFrame(ts) {
-    if (!ctx2d || cw === 0 || ch === 0) return;
-    const t = reducedMotion ? 0 : ts * 0.001;
-    ctx2d.clearRect(0, 0, cw, ch);
-
-    // 1. Subtle architectural registration marks + bottom ruler scale
-    ctx2d.strokeStyle = palette.rule;
-    ctx2d.lineWidth = 1;
-    const m = 20;
-    drawCornerCross(m, m);
-    drawCornerCross(cw - m, m);
-    drawCornerCross(m, ch - m);
-    drawCornerCross(cw - m, ch - m);
-
-    // Millimeter ruler ticks along bottom
-    ctx2d.beginPath();
-    for (let x = 28; x < cw - 28; x += 12) {
-      const tall = ((x - 28) / 12) % 5 === 0 ? 7 : 3.5;
-      ctx2d.moveTo(x, ch - 10);
-      ctx2d.lineTo(x, ch - 10 - tall);
-    }
-    ctx2d.stroke();
-
-    if (stationCoords.length < 5) return;
-    const baseY = stationCoords[0].y;
-
-    // Subtle horizontal datum axis
-    ctx2d.strokeStyle = palette.grid;
-    ctx2d.beginPath();
-    ctx2d.moveTo(0, baseY);
-    ctx2d.lineTo(cw, baseY);
-    ctx2d.stroke();
-
-    // Pointer Vernier hairlines when hovering canvas
-    if (state.pointer.active) {
-      ctx2d.strokeStyle = palette.grid;
-      ctx2d.beginPath();
-      ctx2d.moveTo(state.pointer.x, 0);
-      ctx2d.lineTo(state.pointer.x, ch);
-      ctx2d.stroke();
-    }
-
-    const tel = state.telemetry;
-    const stations = tel ? tel.stations : null;
-
-    // If busy / initial scanning: sweeping carrier radar wave across whole bench
-    if (state.busy || !stations) {
-      ctx2d.strokeStyle = palette.klein;
-      ctx2d.lineWidth = 1.8;
-      ctx2d.beginPath();
-      const xStart = stationCoords[0].x;
-      const xEnd = stationCoords[4].x;
-      for (let x = xStart; x <= xEnd; x += 3) {
-        const u = (x - xStart) / Math.max(1, xEnd - xStart);
-        const env = Math.sin(u * Math.PI);
-        const y = baseY + Math.sin(x * 0.045 - t * 6.5) * 18 * env;
-        if (x === xStart) ctx2d.moveTo(x, y);
-        else ctx2d.lineTo(x, y);
-      }
-      ctx2d.stroke();
-    } else {
-      // 2. Overhead parabolic 100.64/10 virtual channel arc (Station 0 -> Station 4)
-      if (tel.bypassArc && tel.bypassArc.active) {
-        const p0 = stationCoords[0];
-        const p4 = stationCoords[4];
-        const midX = (p0.x + p4.x) / 2;
-        const ctrlY = Math.max(36, baseY - Math.min(148, ch * 0.34));
-        const arcColor = tel.bypassArc.sev === "fail" ? palette.fault : palette.pass;
-
-        ctx2d.save();
-        ctx2d.strokeStyle = arcColor;
-        ctx2d.lineWidth = 1.5;
-        ctx2d.setLineDash(tel.bypassArc.sev === "fail" ? [4, 5] : [6, 5]);
-        if (!reducedMotion && tel.bypassArc.sev !== "fail") {
-          ctx2d.lineDashOffset = -t * 22;
-        }
-        ctx2d.globalAlpha = 0.72;
-        ctx2d.beginPath();
-        ctx2d.moveTo(p0.x, p0.y - 10);
-        ctx2d.quadraticCurveTo(midX, ctrlY, p4.x, p4.y - 10);
-        ctx2d.stroke();
-        ctx2d.restore();
-
-        // Gliding pulse along the quadratic bezier arc
-        if (!reducedMotion && tel.bypassArc.sev === "ok") {
-          const u = (t * 0.28) % 1;
-          const inv = 1 - u;
-          const px = inv * inv * p0.x + 2 * inv * u * midX + u * u * p4.x;
-          const py = inv * inv * (p0.y - 10) + 2 * inv * u * ctrlY + u * u * (p4.y - 10);
-          ctx2d.fillStyle = arcColor;
-          ctx2d.beginPath();
-          ctx2d.arc(px, py, 3.2, 0, Math.PI * 2);
-          ctx2d.fill();
-        }
-
-        // Crisp architectural label at apex of quadratic curve (u = 0.5 -> y = 0.5*(p0.y-10) + 0.5*ctrlY)
-        const apexY = 0.5 * (p0.y - 10) + 0.5 * ctrlY;
-        ctx2d.font = `600 11.5px ${getComputedStyle(document.body).fontFamily}`;
-        const label = tel.bypassArc.label;
-        const tw = ctx2d.measureText(label).width;
-        ctx2d.fillStyle = palette.bg;
-        ctx2d.fillRect(midX - tw / 2 - 8, apexY - 11, tw + 16, 20);
-        ctx2d.fillStyle = arcColor;
-        ctx2d.textAlign = "center";
-        ctx2d.textBaseline = "middle";
-        ctx2d.fillText(label, midX, apexY);
-      }
-
-      // 3. Segment-by-segment physical carrier waves + traveling packets
-      for (let i = 0; i < 4; i++) {
-        const a = stationCoords[i];
-        const b = stationCoords[i + 1];
-        const sA = stations[i].sev;
-        const sB = stations[i + 1].sev;
-        const segSev = (sA === "fail" || sB === "fail") ? "fail"
-          : (sA === "warn" || sB === "warn") ? "warn"
-          : (sA === "skip" || sB === "skip") ? "skip" : "ok";
-
-        const col = segSev === "ok" ? palette.klein : sevHex(segSev);
-        const segLen = b.x - a.x;
-
-        // Subtle baseline guide
-        ctx2d.strokeStyle = palette.rule;
-        ctx2d.lineWidth = 1;
-        ctx2d.beginPath();
-        ctx2d.moveTo(a.x, a.y);
-        ctx2d.lineTo(b.x, b.y);
-        ctx2d.stroke();
-
-        if (segSev === "skip") {
-          ctx2d.save();
-          ctx2d.strokeStyle = palette.skip;
-          ctx2d.setLineDash([3, 5]);
-          ctx2d.beginPath();
-          ctx2d.moveTo(a.x + 10, a.y);
-          ctx2d.lineTo(b.x - 10, b.y);
-          ctx2d.stroke();
-          ctx2d.restore();
-          continue;
-        }
-
-        if (segSev === "fail") {
-          // Blocked segment: standing wave hits vertical barrier wall mid-segment and reflects
-          const wallX = a.x + segLen * 0.62;
-          ctx2d.strokeStyle = col;
-          ctx2d.lineWidth = 1.7;
-          ctx2d.beginPath();
-          for (let x = a.x + 8; x <= wallX; x += 2.5) {
-            const u = (x - a.x) / (wallX - a.x);
-            const standing = Math.sin(u * Math.PI * 3) * Math.cos(t * 7) * 11 * Math.sin(u * Math.PI);
-            const y = baseY + standing;
-            if (x === a.x + 8) ctx2d.moveTo(x, y);
-            else ctx2d.lineTo(x, y);
-          }
-          ctx2d.stroke();
-
-          // Hard interception barrier bar
-          ctx2d.lineWidth = 2;
-          ctx2d.beginPath();
-          ctx2d.moveTo(wallX, baseY - 15);
-          ctx2d.lineTo(wallX, baseY + 15);
-          ctx2d.stroke();
-          continue;
-        }
-
-        // Healthy ('ok') or Caution ('warn') live harmonic carrier wave
-        const ampBase = segSev === "warn" ? 7.5 : 10;
-        const freq = segSev === "warn" ? 0.085 : 0.055;
-        const speed = segSev === "warn" ? 3.2 : 5.2;
-
-        // Secondary ghost harmonic
-        ctx2d.strokeStyle = col;
-        ctx2d.globalAlpha = 0.24;
-        ctx2d.lineWidth = 1.2;
-        ctx2d.beginPath();
-        for (let x = a.x + 8; x <= b.x - 8; x += 3) {
-          const u = (x - a.x) / segLen;
-          const env = Math.sin(u * Math.PI);
-          const ptrBoost = state.pointer.active ? Math.max(0, 1 - Math.hypot(x - state.pointer.x, baseY - state.pointer.y) / 110) * 9 : 0;
-          const y = baseY + Math.sin(x * freq * 1.4 - t * speed * 0.7 + i) * (ampBase + ptrBoost) * env;
-          if (x === a.x + 8) ctx2d.moveTo(x, y);
-          else ctx2d.lineTo(x, y);
-        }
-        ctx2d.stroke();
-
-        // Primary coherent carrier wave
-        ctx2d.globalAlpha = 0.9;
-        ctx2d.lineWidth = 1.75;
-        ctx2d.save();
-        if (segSev === "warn") ctx2d.setLineDash([5, 4]);
-        ctx2d.beginPath();
-        for (let x = a.x + 8; x <= b.x - 8; x += 2.5) {
-          const u = (x - a.x) / segLen;
-          const env = Math.sin(u * Math.PI);
-          const ptrBoost = state.pointer.active ? Math.max(0, 1 - Math.hypot(x - state.pointer.x, baseY - state.pointer.y) / 110) * 11 : 0;
-          const y = baseY + Math.sin(x * freq - t * speed + i * 0.9) * (ampBase + ptrBoost) * env;
-          if (x === a.x + 8) ctx2d.moveTo(x, y);
-          else ctx2d.lineTo(x, y);
-        }
-        ctx2d.stroke();
-        ctx2d.restore();
-        ctx2d.globalAlpha = 1;
-
-        // Discrete traveling signal pulse riding along the carrier
-        if (!reducedMotion) {
-          const u = ((t * (segSev === "warn" ? 0.36 : 0.58)) + i * 0.23) % 1;
-          const px = a.x + 8 + u * (segLen - 16);
-          const env = Math.sin(u * Math.PI);
-          const py = baseY + Math.sin(px * freq - t * speed + i * 0.9) * ampBase * env;
-          ctx2d.fillStyle = col;
-          ctx2d.beginPath();
-          ctx2d.arc(px, py, 3.2, 0, Math.PI * 2);
-          ctx2d.fill();
-        }
-      }
-    }
-
-    // 4. Station anchor nodes (architectural precision targets)
-    for (let i = 0; i < 5; i++) {
-      const pt = stationCoords[i];
-      const st = stations ? stations[i] : null;
-      const col = st ? (st.sev === "ok" && i === 0 ? palette.klein : sevHex(st.sev)) : palette.muted;
-      const active = i === state.hoverIdx || i === state.selectedIdx;
-
-      // Vertical tick stem to label
-      ctx2d.strokeStyle = palette.rule;
-      ctx2d.lineWidth = 1;
-      ctx2d.beginPath();
-      ctx2d.moveTo(pt.x, pt.y + 8);
-      ctx2d.lineTo(pt.x, pt.y + 20);
-      ctx2d.stroke();
-
-      if (active) {
-        ctx2d.strokeStyle = palette.klein;
-        ctx2d.lineWidth = 1.4;
-        ctx2d.beginPath();
-        ctx2d.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
-        ctx2d.stroke();
-      }
-
-      // Outer crisp ring
-      ctx2d.fillStyle = palette.bg;
-      ctx2d.strokeStyle = col;
-      ctx2d.lineWidth = 2;
-      ctx2d.beginPath();
-      ctx2d.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
-      ctx2d.fill();
-      ctx2d.stroke();
-
-      // Inner solid core
-      ctx2d.fillStyle = col;
-      ctx2d.beginPath();
-      ctx2d.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
-      ctx2d.fill();
-    }
-
-    if (!reducedMotion) {
-      requestAnimationFrame(drawStageFrame);
-    }
-  }
-
-  function initStageEvents() {
-    if (!canvas || !canvasWrap) return;
-    const ro = "ResizeObserver" in window ? new ResizeObserver(() => {
-      layoutStage();
-      if (reducedMotion) drawStageFrame(0);
-    }) : null;
-    if (ro) ro.observe(canvasWrap);
-    window.addEventListener("resize", layoutStage);
-
-    canvas.addEventListener("mousemove", (ev) => {
-      const rect = canvas.getBoundingClientRect();
-      state.pointer.x = ev.clientX - rect.left;
-      state.pointer.y = ev.clientY - rect.top;
-      state.pointer.active = true;
-
-      // Snap hover if near a station node
-      let near = -1;
-      for (let i = 0; i < stationCoords.length; i++) {
-        if (Math.hypot(state.pointer.x - stationCoords[i].x, state.pointer.y - stationCoords[i].y) < 28) {
-          near = i;
-          break;
-        }
-      }
-      if (near !== state.hoverIdx) {
-        state.hoverIdx = near;
-        canvas.style.cursor = near >= 0 ? "pointer" : "crosshair";
-        updateFocusReadout(near >= 0 ? near : state.selectedIdx);
-      }
-    });
-
-    canvas.addEventListener("mouseleave", () => {
-      state.pointer.active = false;
-      state.hoverIdx = -1;
-      updateFocusReadout(state.selectedIdx);
-    });
-
-    canvas.addEventListener("click", () => {
-      if (state.hoverIdx >= 0 && state.telemetry) {
-        state.selectedIdx = state.hoverIdx;
-        if (stationsLayer) {
-          stationsLayer.querySelectorAll(".station-pin").forEach((b, j) => b.classList.toggle("selected", j === state.selectedIdx));
-        }
-        updateFocusReadout(state.selectedIdx);
-        scrollToChapter(state.telemetry.stations[state.selectedIdx].section);
-      }
-    });
-
-    layoutStage();
-    requestAnimationFrame(drawStageFrame);
-  }
-
-  function scrollToChapter(checkID) {
-    if (!checkID) return;
-    const el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
-    if (!el) {
-      showToast("当前筛选下未显示该章节");
-      return;
-    }
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
-    el.classList.remove("flash");
-    void el.offsetWidth;
-    el.classList.add("flash");
-  }
-
-  // =========================================================================
-  // Right-Pane Editorial Ledger Rendering
-  // =========================================================================
   function renderReport(rep) {
     if (!rep) return;
     state.report = rep;
     const model = deriveModel(rep);
     state.telemetry = model;
+    if (state.selectedLayer < 0) {
+      state.selectedLayer = model.priorityIdx;
+    }
 
     const totalMs = (rep.sections || []).reduce((acc, s) => acc + (s.elapsed_ms || 0), 0);
     const osName = OS_LABELS[rep.os] || rep.os || "";
@@ -832,12 +974,12 @@
 
     const envEl = document.getElementById("meta-env");
     if (envEl) {
-      envEl.textContent = `${osName} ${rep.arch || ""}  /  耗时 ${totalMs} ms`;
+      envEl.textContent = `${osName.toUpperCase()} ${String(rep.arch || "").toUpperCase()}  //  ${totalMs} MS`;
     }
 
     const stageMeta = document.getElementById("stage-meta");
     if (stageMeta) {
-      stageMeta.textContent = `${model.sum.ok} 正常  ${model.sum.warn} 提醒  ${model.sum.fail} 阻塞`;
+      stageMeta.textContent = `${model.sum.ok} 通路 · ${model.sum.warn} 提醒 · ${model.sum.fail} 阻塞`;
     }
 
     const staticFlag = document.getElementById("static-flag");
@@ -856,16 +998,97 @@
     if (titleEl) titleEl.textContent = model.headline;
     if (descEl) descEl.textContent = model.lead;
 
-    renderStationPins();
-    updateFocusReadout(state.selectedIdx);
+    // 四色极性通栏（L1–L2 / L3 / L4 / L5 严格对齐）
+    const [, , l2, l3, l4] = model.layers;
+    setScrambledText(document.getElementById("metric-uplink"), model.uplinkMetric.val);
+    const upSub = document.getElementById("metric-uplink-sub");
+    if (upSub) upSub.textContent = model.uplinkMetric.sub;
+    updatePolarityMark("px-uplink", model.uplinkMetric.sev);
+
+    setScrambledText(document.getElementById("metric-proxy"), l2.metricVal);
+    const prSub = document.getElementById("metric-proxy-sub");
+    if (prSub) prSub.textContent = l2.metricSub;
+    updatePolarityMark("px-proxy", l2.sev);
+
+    setScrambledText(document.getElementById("metric-nat"), l3.metricVal);
+    const natSub = document.getElementById("metric-nat-sub");
+    if (natSub) natSub.textContent = l3.metricSub;
+    updatePolarityMark("px-nat", l3.sev);
+
+    setScrambledText(document.getElementById("metric-ts"), l4.metricVal);
+    const tsSub = document.getElementById("metric-ts-sub");
+    if (tsSub) tsSub.textContent = l4.metricSub;
+    updatePolarityMark("px-ts", l4.sev);
+
+    renderIsometricStack(model);
+    updateLayerFocus(state.selectedLayer);
+    renderChapterIndex(rep);
     renderChapters(rep);
-    if (reducedMotion) drawStageFrame(0);
+    if (state.motionPaused) drawTickFrame(0);
+  }
+
+  function setActiveIndexHighlight(checkID) {
+    state.activeCheckID = checkID || "";
+    document.querySelectorAll("#chapter-index .idx-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-check-id") === state.activeCheckID);
+    });
+  }
+
+  function renderChapterIndex(rep) {
+    const idxNav = document.getElementById("chapter-index");
+    if (!idxNav) return;
+    const sections = sortedSections(rep);
+    if (!state.activeCheckID && sections.length > 0) {
+      state.activeCheckID = sections[0].check_id;
+    }
+
+    // 保持 L1->L5 五层目录完整闭环：未执行 peer 探测时补齐 L2 实测入口
+    const byId = {};
+    for (const s of sections) byId[s.check_id] = s;
+    const canonical = [
+      { id: "netinfo", tag: "L1", fallbackTitle: "网络基础" },
+      { id: "peer", tag: "L2", fallbackTitle: "同网段隔离" },
+      { id: "proxy", tag: "L3", fallbackTitle: "代理冲突" },
+      { id: "nat", tag: "L4", fallbackTitle: "NAT 与 UDP" },
+      { id: "tailscale", tag: "L5", fallbackTitle: "Tailscale 连接" },
+    ];
+
+    idxNav.innerHTML = canonical
+      .filter((c) => byId[c.id] || (c.id === "peer" && state.mode === "live"))
+      .map((c) => {
+        const sec = byId[c.id];
+        const sev = sec ? sectionWorstSev(sec) : "info";
+        const mk = sec ? (MARKS[sev] || MARKS.info) : { ch: "□", cls: "mark-skip", word: "点击下方输入 IP 实测" };
+        const title = sec ? sec.title : `${c.fallbackTitle}（待实测）`;
+        const isAct = c.id === state.activeCheckID;
+        return `
+          <button type="button" class="idx-item ${isAct ? "active" : ""}" data-check-id="${esc(c.id)}">
+            <span class="idx-num mono">${c.tag}</span>
+            <span class="idx-title">${esc(title)}</span>
+            <span class="idx-mark mono ${mk.cls}" title="${mk.word}">${mk.ch}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    idxNav.querySelectorAll(".idx-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.getAttribute("data-check-id");
+        const meta = CHECK_META[cid];
+        if (meta && state.telemetry) {
+          state.selectedLayer = meta.layerIdx;
+          updateLayerFocus(meta.layerIdx);
+          renderIsometricStack(state.telemetry);
+        }
+        scrollToChapter(cid);
+      });
+    });
   }
 
   function renderChapters(rep) {
     const stack = document.getElementById("sections-stack");
     if (!stack) return;
-    const sections = rep.sections || [];
+    const sections = sortedSections(rep);
     if (sections.length === 0) {
       stack.innerHTML = `<div class="empty-note">暂无诊断记录。</div>`;
       return;
@@ -874,15 +1097,16 @@
     let html = "";
     let count = 0;
 
-    for (const sec of sections) {
+    sections.forEach((sec, secIdx) => {
       const list = (sec.findings || []).filter((f) => {
         if (state.filter === "attention") return f.severity === "fail" || f.severity === "warn";
         if (state.filter === "ok") return f.severity === "ok";
         return true;
       });
-      if (list.length === 0) continue;
+      if (list.length === 0) return;
       count += list.length;
 
+      const meta = CHECK_META[sec.check_id] || { tag: `L${secIdx + 1}` };
       const entriesHTML = list.map((f) => {
         const mk = MARKS[f.severity] || MARKS.info;
         const fixHTML = Array.isArray(f.fix) && f.fix.length > 0
@@ -893,7 +1117,7 @@
           : "";
         const evHTML = Array.isArray(f.evidence) && f.evidence.length > 0
           ? `<div class="ev-drawer ${state.evidenceExpanded ? "open" : ""}">
-               <button type="button" class="ev-btn" aria-expanded="${state.evidenceExpanded}">${state.evidenceExpanded ? "[-]" : "[+]"} 原始依据 (${f.evidence.length})</button>
+               <button type="button" class="ev-btn mono" aria-expanded="${state.evidenceExpanded}">${state.evidenceExpanded ? "[-]" : "[+]"} 原始依据 (${f.evidence.length})</button>
                <div class="ev-table mono">
                  ${f.evidence.map((e) => `<div class="ev-line"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
                </div>
@@ -918,12 +1142,15 @@
       html += `
         <section class="chapter" data-check-id="${esc(sec.check_id)}">
           <header class="chapter-head">
-            <h2 class="chapter-title">${esc(sec.title)}</h2>
+            <div class="chapter-title-wrap">
+              <span class="chapter-num mono">${esc(meta.tag)}</span>
+              <h2 class="chapter-title">${esc(sec.title)}</h2>
+            </div>
             <span class="chapter-ms mono">${sec.elapsed_ms || 0} ms</span>
           </header>
           <div>${entriesHTML}</div>
         </section>`;
-    }
+    });
 
     if (count === 0) {
       stack.innerHTML = `<div class="empty-note">当前筛选条件下没有对应条目，切回「全部条目」可查看完整结果。</div>`;
@@ -955,6 +1182,37 @@
     });
   }
 
+  function scrollToChapter(checkID) {
+    if (!checkID) return;
+    setActiveIndexHighlight(checkID);
+    let el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
+    if (!el && state.filter !== "all" && state.report) {
+      state.filter = "all";
+      document.querySelectorAll("#filter-tabs .filter-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-filter") === "all");
+      });
+      renderChapters(state.report);
+      el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
+    }
+    if (!el) {
+      if (checkID === "peer") {
+        const bench = document.getElementById("probe-bench");
+        if (bench) {
+          bench.scrollIntoView({ behavior: "smooth", block: "center" });
+          const inp = document.getElementById("peer-ip");
+          if (inp) inp.focus();
+          return;
+        }
+      }
+      showToast("当前报告未包含该章节");
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+  }
+
   function mergeSectionReport(singleRep) {
     if (!singleRep || !Array.isArray(singleRep.sections) || singleRep.sections.length === 0) return;
     if (!state.report || !Array.isArray(state.report.sections)) {
@@ -977,6 +1235,23 @@
     setTimeout(() => scrollToChapter(incoming.check_id), 80);
   }
 
+  // =========================================================================
+  // 本地回环 API 通信与控件绑定
+  // =========================================================================
+  function setBusy(on, statusMsg) {
+    state.busy = on;
+    ["btn-diagnose", "btn-peer-run", "btn-ts-ping", "btn-export-html"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = on;
+    });
+    const diagBtn = document.getElementById("btn-diagnose");
+    if (diagBtn) diagBtn.textContent = on ? "采样中…" : "重测";
+    if (statusMsg) {
+      const env = document.getElementById("meta-env");
+      if (env) env.textContent = statusMsg;
+    }
+  }
+
   async function apiPost(path, payload) {
     const res = await fetch(path, {
       method: "POST",
@@ -997,26 +1272,29 @@
     return res;
   }
 
-  async function runDiagnose() {
+  async function runDiagnose(opts = {}) {
     if (state.mode !== "live" || state.busy) return;
-    setBusy(true, "正在采样各层网络状态…");
-    updateFocusReadout(-1);
+    setBusy(true, "SAMPLING L1–L5 STACK…");
+    updateLayerFocus(-1);
     try {
       const res = await apiPost("/api/diagnose", { redact: state.redact });
       const rep = await res.json();
+      state.selectedLayer = -1;
       renderReport(rep);
-      showToast(state.redact ? "重测完成（已隐藏敏感信息）" : "重测完成（本机原值）");
+      if (!opts.silent) {
+        showToast(state.redact ? "重测完成（已隐藏敏感信息）" : "重测完成（显示本机原值）");
+      }
     } catch (err) {
       showToast(err.message || "诊断请求失败");
       if (!state.report) {
         const t = document.getElementById("verdict-title");
         const d = document.getElementById("verdict-desc");
-        if (t) t.textContent = "连接本地服务失败。";
-        if (d) d.textContent = err.message || "请确认终端里的 tongle ui 仍在运行。";
+        if (t) t.textContent = "本地诊断服务已断开。";
+        if (d) d.textContent = err.message || "请确认终端中的 tongle ui 进程仍在运行。";
       }
     } finally {
       setBusy(false);
-      updateFocusReadout(state.selectedIdx);
+      updateLayerFocus(state.selectedLayer);
     }
   }
 
@@ -1031,6 +1309,7 @@
     const target = (ipInput ? ipInput.value : "").trim();
     if (!target) {
       if (errEl) errEl.textContent = "请先填入对方设备的局域网 IP。";
+      if (ipInput) ipInput.focus();
       return;
     }
     const portsRaw = (portsInput ? portsInput.value : "").trim();
@@ -1040,25 +1319,25 @@
         if (!tok) continue;
         const n = Number(tok);
         if (!Number.isInteger(n) || n < 1 || n > 65535) {
-          if (errEl) errEl.textContent = `端口「${tok}」超出 1–65535 范围。`;
+          if (errEl) errEl.textContent = `端口「${tok}」超出 1–65535 有效范围。`;
           return;
         }
         ports.push(n);
       }
     }
 
-    setBusy(true, "正在探测同网段隔离状态…");
+    setBusy(true, "PROBING L2 PEER ISOLATION…");
     try {
       const res = await apiPost("/api/peer", { target, ports, redact: state.redact });
       const rep = await res.json();
-      state.selectedIdx = 1;
+      state.selectedLayer = 1;
       mergeSectionReport(rep);
-      showToast("同网段探测完成");
+      showToast("L2 同网段隔离探测完成");
     } catch (err) {
       if (errEl) errEl.textContent = err.message || "探测失败";
     } finally {
       setBusy(false);
-      updateFocusReadout(state.selectedIdx);
+      updateLayerFocus(state.selectedLayer);
     }
   }
 
@@ -1066,20 +1345,20 @@
     if (state.mode !== "live" || state.busy) return;
     const stEl = document.getElementById("ts-ping-status");
     if (stEl) stEl.textContent = "正在向在线设备发包实测往返延迟…";
-    setBusy(true, "正在执行 Tailscale Ping…");
+    setBusy(true, "PROBING L5 TAILSCALE RTT…");
     try {
       const res = await apiPost("/api/tailscale", { ping: true, redact: state.redact });
       const rep = await res.json();
-      state.selectedIdx = 4;
+      state.selectedLayer = 4;
       mergeSectionReport(rep);
-      if (stEl) stEl.textContent = "已完成在线设备真实延迟采样";
-      showToast("延迟实测完成");
+      if (stEl) stEl.textContent = "已完成在线设备真实往返延迟采样。";
+      showToast("L5 Tailscale 真实延迟实测完成");
     } catch (err) {
       if (stEl) stEl.textContent = err.message || "实测失败";
       showToast(err.message || "实测失败");
     } finally {
       setBusy(false);
-      updateFocusReadout(state.selectedIdx);
+      updateLayerFocus(state.selectedLayer);
     }
   }
 
@@ -1096,7 +1375,7 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("已导出单文件网页报告");
+      showToast("已导出单文件离线报告");
     } catch (err) {
       showToast(err.message || "导出失败");
     }
@@ -1104,7 +1383,35 @@
 
   function wireControls() {
     const diagBtn = document.getElementById("btn-diagnose");
-    if (diagBtn) diagBtn.addEventListener("click", runDiagnose);
+    if (diagBtn) diagBtn.addEventListener("click", () => runDiagnose({ silent: false }));
+
+    const heroFocusBtn = document.getElementById("btn-hero-focus");
+    if (heroFocusBtn) {
+      heroFocusBtn.addEventListener("click", () => {
+        if (!state.telemetry) {
+          const anchor = document.getElementById("ledger-anchor");
+          if (anchor) anchor.scrollIntoView({ behavior: "smooth" });
+          return;
+        }
+        const targetLayer = state.telemetry.layers[state.telemetry.priorityIdx];
+        if (targetLayer) {
+          state.selectedLayer = state.telemetry.priorityIdx;
+          updateLayerFocus(state.selectedLayer);
+          renderIsometricStack(state.telemetry);
+          scrollToChapter(targetLayer.section);
+        }
+      });
+    }
+
+    const heroProbeBtn = document.getElementById("btn-hero-probe");
+    if (heroProbeBtn) {
+      heroProbeBtn.addEventListener("click", () => {
+        const bench = document.getElementById("probe-bench");
+        if (bench) bench.scrollIntoView({ behavior: "smooth", block: "center" });
+        const inp = document.getElementById("peer-ip");
+        if (inp) setTimeout(() => inp.focus(), 260);
+      });
+    }
 
     const exportBtn = document.getElementById("btn-export-html");
     if (exportBtn) exportBtn.addEventListener("click", exportHTML);
@@ -1113,7 +1420,7 @@
     if (copyJsonBtn) {
       copyJsonBtn.addEventListener("click", () => {
         if (!state.report) return;
-        copyText(JSON.stringify(state.report, null, 2), state.redact ? "已复制脱敏 JSON" : "已复制 JSON");
+        copyText(JSON.stringify(state.report, null, 2), state.redact ? "已复制脱敏 JSON" : "已复制原值 JSON");
       });
     }
 
@@ -1121,23 +1428,63 @@
     if (redactBtn) {
       const sync = () => {
         redactBtn.setAttribute("aria-pressed", String(state.redact));
-        redactBtn.textContent = state.redact ? "已隐藏敏感信息" : "显示本机原值";
+        redactBtn.textContent = state.redact ? "已脱敏" : "显示原值";
       };
       sync();
       redactBtn.addEventListener("click", () => {
         if (state.busy) return;
         state.redact = !state.redact;
         sync();
-        runDiagnose();
+        runDiagnose({ silent: false });
       });
     }
 
+    // 指针点击胶囊按钮后自动释放焦点环，保留纯键盘 Tab 的 :focus-visible
+    document.querySelectorAll(".capsule-nav button").forEach((b) => {
+      b.addEventListener("click", (ev) => {
+        if (ev.detail > 0) b.blur();
+      });
+    });
+
+    // 滚动遮罩与目录 Scroll-Spy 同步
+    const workspaceEl = document.getElementById("ledger-anchor");
+    const syncScrollState = () => {
+      if (workspaceEl) {
+        const top = workspaceEl.getBoundingClientRect().top;
+        document.body.classList.toggle("scrolled-ledger", top <= 72);
+      }
+      const chapters = document.querySelectorAll(".chapter[data-check-id]");
+      let current = "";
+      chapters.forEach((ch) => {
+        if (ch.getBoundingClientRect().top <= 130) {
+          current = ch.getAttribute("data-check-id") || current;
+        }
+      });
+      if (current && current !== state.activeCheckID) {
+        setActiveIndexHighlight(current);
+      }
+    };
+    window.addEventListener("scroll", syncScrollState, { passive: true });
+    syncScrollState();
+
+    document.querySelectorAll(".polarity-strip .pol-cell").forEach((cell) => {
+      cell.addEventListener("click", () => {
+        const layerRef = Number(cell.getAttribute("data-layer-ref"));
+        if (!Number.isNaN(layerRef) && state.telemetry) {
+          state.selectedLayer = layerRef;
+          updateLayerFocus(layerRef);
+          renderIsometricStack(state.telemetry);
+        }
+        scrollToChapter(cell.getAttribute("data-jump"));
+      });
+    });
+
     const tabs = document.getElementById("filter-tabs");
     if (tabs) {
-      tabs.querySelectorAll(".tab-btn").forEach((btn) => {
+      tabs.querySelectorAll(".filter-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           state.filter = btn.getAttribute("data-filter") || "all";
-          tabs.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          tabs.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
           if (state.report) renderChapters(state.report);
         });
       });
@@ -1147,7 +1494,7 @@
     if (evBtn) {
       evBtn.addEventListener("click", () => {
         state.evidenceExpanded = !state.evidenceExpanded;
-        evBtn.textContent = state.evidenceExpanded ? "收起原始依据" : "展开原始依据";
+        evBtn.textContent = state.evidenceExpanded ? "[-] 收起依据" : "[+] 展开依据";
         document.querySelectorAll(".ev-drawer").forEach((d) => {
           d.classList.toggle("open", state.evidenceExpanded);
           const b = d.querySelector(".ev-btn");
@@ -1167,7 +1514,7 @@
   }
 
   initTheme();
-  initStageEvents();
+  initTickFieldEvents();
   wireControls();
 
   if (state.mode === "static" && state.report) {
@@ -1175,6 +1522,6 @@
   } else if (state.mode === "live") {
     const verEl = document.getElementById("meta-version");
     if (verEl && boot.version) verEl.textContent = boot.version;
-    runDiagnose();
+    runDiagnose({ silent: true });
   }
 })();
