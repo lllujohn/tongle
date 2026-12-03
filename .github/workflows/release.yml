@@ -43,13 +43,13 @@ jobs:
             local archive="tongle_${VERSION}_macos_${arch}.tar.gz"
             mkdir -p "$stage"
             CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/tongle" ./cmd/tongle
-            cat > "$stage/启动通了.command" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-DIR="$(cd "$(dirname "$0")" && pwd)"
-xattr -d com.apple.quarantine "$DIR/tongle" 2>/dev/null || true
-exec "$DIR/tongle" ui
-EOF
+            printf '%s\n' \
+              '#!/usr/bin/env bash' \
+              'set -euo pipefail' \
+              'DIR="$(cd "$(dirname "$0")" && pwd)"' \
+              'xattr -d com.apple.quarantine "$DIR/tongle" 2>/dev/null || true' \
+              'exec "$DIR/tongle" ui' \
+              > "$stage/启动通了.command"
             chmod +x "$stage/启动通了.command"
             cp README.md LICENSE "$stage/"
             tar -czf "release_dist/$archive" -C "$stage" tongle "启动通了.command" README.md LICENSE
