@@ -6,7 +6,7 @@
   try {
     boot = JSON.parse(bootEl ? bootEl.textContent : "{}");
   } catch (e) {
-    console.error("无法解析初始化数据：", e);
+    console.error("初始化数据解析失败：", e);
   }
 
   const state = {
@@ -22,20 +22,37 @@
   document.body.setAttribute("data-mode", state.mode);
 
   const OS_LABELS = { darwin: "macOS", windows: "Windows", linux: "Linux" };
-  const SEV_META = {
-    ok: { label: "正常", cls: "sev-ok", rank: 0 },
-    info: { label: "提示", cls: "sev-info", rank: 1 },
-    warn: { label: "提醒", cls: "sev-warn", rank: 2 },
-    fail: { label: "问题", cls: "sev-fail", rank: 3 },
-    skip: { label: "跳过", cls: "sev-skip", rank: -1 },
+
+  const SEV_ICON = {
+    ok: {
+      tone: "tone-green",
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+    },
+    info: {
+      tone: "tone-blue",
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>`,
+    },
+    warn: {
+      tone: "tone-orange",
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/></svg>`,
+    },
+    fail: {
+      tone: "tone-red",
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+    },
+    skip: {
+      tone: "tone-gray",
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+    },
   };
 
-  const SECTION_ICONS = {
-    netinfo: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
-    nat: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
-    proxy: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`,
-    tailscale: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><line x1="8.5" y1="6" x2="15.5" y2="6"/><line x1="6" y1="8.5" x2="6" y2="15.5"/><line x1="18" y1="8.5" x2="18" y2="15.5"/><line x1="8.5" y1="18" x2="15.5" y2="18"/></svg>`,
-    peer: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="13" width="8" height="7" rx="1.5"/><path d="M10 7.5h4a2 2 0 0 1 2 2V13"/><path d="M14 16.5h-4a2 2 0 0 1-2-2V11"/></svg>`,
+  // Clean SF-Symbol inspired icons for spatial map medallions
+  const NODE_GLYPHS = {
+    device: `<rect x="-13" y="-9" width="26" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M-16 10.5 H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+    gateway: `<rect x="-13" y="-2" width="26" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M-6 -2 V-8 M6 -2 V-10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="-7" cy="3.5" r="1.4" fill="currentColor"/><circle cx="-2" cy="3.5" r="1.4" fill="currentColor"/>`,
+    proxy: `<path d="M-11 -6 L0 -12 L11 -6 L0 0 Z M-11 2 L0 8 L11 2 M-11 7 L0 13 L11 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>`,
+    nat: `<circle cx="0" cy="0" r="12" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="0" cy="0" rx="5.5" ry="12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M-12 0 H12" stroke="currentColor" stroke-width="1.5"/>`,
+    tailscale: `<circle cx="-7" cy="-7" r="2.8" fill="currentColor"/><circle cx="7" cy="-7" r="2.8" fill="currentColor"/><circle cx="-7" cy="7" r="2.8" fill="currentColor"/><circle cx="7" cy="7" r="2.8" fill="currentColor"/><circle cx="0" cy="0" r="2.4" fill="currentColor" opacity="0.45"/><path d="M-4.2 -7 H4.2 M-7 -4.2 V4.2 M7 -4.2 V4.2 M-4.2 7 H4.2" stroke="currentColor" stroke-width="1.5" opacity="0.6"/>`,
   };
 
   function esc(str) {
@@ -57,9 +74,7 @@
     let out = "";
     for (const ch of s) {
       const w = visualUnits(ch);
-      if (used + w > maxUnits) {
-        return out.replace(/[（(\s·]+$/, "") + "…";
-      }
+      if (used + w > maxUnits) return out.replace(/[（(\s·]+$/, "") + "…";
       out += ch;
       used += w;
     }
@@ -93,12 +108,21 @@
       showToast(label || "已复制到剪贴板");
       return true;
     } catch (_) {
-      showToast("复制失败，请手动选中复制");
+      showToast("复制失败，请手动复制");
       return false;
     }
   }
 
-  // Theme initialization
+  // Sliding pill thumb updater for Apple segmented controls
+  function syncSegmentedThumb(groupEl) {
+    if (!groupEl) return;
+    const thumb = groupEl.querySelector(".seg-thumb");
+    const active = groupEl.querySelector(".seg-opt.active");
+    if (!thumb || !active) return;
+    thumb.style.width = `${active.offsetWidth}px`;
+    thumb.style.transform = `translateX(${active.offsetLeft - 2}px)`;
+  }
+
   function initTheme() {
     let saved = null;
     try { saved = localStorage.getItem("tongle-theme"); } catch (_) {}
@@ -118,32 +142,66 @@
     }
   }
 
-  function setBusy(on, statusMsg) {
+  function initParallaxAndReveal() {
+    const stage = document.getElementById("hero-stage");
+    const wrap = document.getElementById("sculpture-wrap");
+    if (stage && wrap && window.matchMedia("(pointer: fine)").matches) {
+      stage.addEventListener("mousemove", (ev) => {
+        const rect = stage.getBoundingClientRect();
+        const nx = (ev.clientX - rect.left) / rect.width - 0.5;
+        const ny = (ev.clientY - rect.top) / rect.height - 0.5;
+        wrap.style.animationPlayState = "paused";
+        wrap.style.transform = `rotateY(${(nx * 10).toFixed(2)}deg) rotateX(${(-ny * 8).toFixed(2)}deg) translateY(-4px)`;
+      });
+      stage.addEventListener("mouseleave", () => {
+        wrap.style.transform = "";
+        wrap.style.animationPlayState = "running";
+      });
+    }
+
+    const targets = document.querySelectorAll(".reveal");
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            e.target.classList.add("in");
+            io.unobserve(e.target);
+          }
+        }
+      }, { threshold: 0.06 });
+      targets.forEach((el) => io.observe(el));
+    } else {
+      targets.forEach((el) => el.classList.add("in"));
+    }
+  }
+
+  function setBusy(on, label) {
     state.busy = on;
-    const rail = document.getElementById("progress-rail");
-    if (rail) rail.classList.toggle("active", on);
+    document.body.classList.toggle("busy", on);
+    const radar = document.getElementById("radar-waves");
+    if (radar) radar.classList.toggle("active", on);
     ["btn-diagnose", "btn-peer-run", "btn-ts-ping", "btn-export-html"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = on;
     });
-    if (statusMsg) {
+    const diagLabel = document.getElementById("btn-diagnose-label");
+    if (diagLabel) diagLabel.textContent = on ? "正在体检…" : "重新体检";
+    if (label) {
       const env = document.getElementById("meta-env");
-      if (env) env.textContent = statusMsg;
+      if (env) env.textContent = label;
     }
   }
 
   function collectAllFindings(rep) {
     const map = {};
-    const list = [];
-    if (!rep || !Array.isArray(rep.sections)) return { map, list };
+    if (!rep || !Array.isArray(rep.sections)) return map;
     for (const sec of rep.sections) {
       for (const f of sec.findings || []) {
-        list.push({ ...f, _section: sec.check_id });
         if (!map[f.id]) map[f.id] = [];
         map[f.id].push(f);
       }
     }
-    return { map, list };
+    return map;
   }
 
   function findEvidence(f, key) {
@@ -157,9 +215,7 @@
     if (!rep || !Array.isArray(rep.sections)) return sum;
     for (const sec of rep.sections) {
       for (const f of sec.findings || []) {
-        if (Object.prototype.hasOwnProperty.call(sum, f.severity)) {
-          sum[f.severity]++;
-        }
+        if (Object.prototype.hasOwnProperty.call(sum, f.severity)) sum[f.severity]++;
       }
     }
     return sum;
@@ -172,28 +228,33 @@
     return "info";
   }
 
-  function formatDateTime(iso) {
-    if (!iso) return "—";
+  function formatTimeShort(iso) {
+    if (!iso) return "";
     const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
+    if (Number.isNaN(d.getTime())) return "";
     const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
-  // Inline code & YAML code-block formatter for Fix steps
+  function formatInlineCommands(text) {
+    return esc(text).replace(/`([^`]+)`/g, (_, inner) => {
+      return `<code class="inline-cmd" title="点击复制" data-copy="${inner}">${inner}</code>`;
+    });
+  }
+
   function renderFixStep(stepText) {
     const raw = String(stepText || "");
     const nl = raw.indexOf("\n");
     if (nl > 0) {
       const lead = raw.slice(0, nl).trim();
       const code = raw.slice(nl + 1).replace(/\s+$/, "");
-      const lang = code.trim().startsWith('"') ? "JSON / sing-box" : "YAML / Mihomo";
+      const lang = code.trim().startsWith('"') ? "sing-box" : "Mihomo / Clash";
       return `
         <div>${formatInlineCommands(lead)}</div>
-        <div class="code-card">
-          <div class="code-card-head mono">
-            <span>${esc(lang)}</span>
-            <button type="button" class="code-copy-btn" data-copy="${esc(code)}">复制配置</button>
+        <div class="mac-code">
+          <div class="mac-code-bar">
+            <div class="mac-dots"><i></i><i></i><i></i><span class="mac-code-lang mono">${esc(lang)}</span></div>
+            <button type="button" class="mac-copy-btn" data-copy="${esc(code)}">复制配置</button>
           </div>
           <pre><code>${esc(code)}</code></pre>
         </div>`;
@@ -201,29 +262,20 @@
     return `<div>${formatInlineCommands(raw)}</div>`;
   }
 
-  function formatInlineCommands(text) {
-    const escaped = esc(text);
-    return escaped.replace(/`([^`]+)`/g, (_, inner) => {
-      return `<code class="inline-cmd" title="点击复制" data-copy="${inner}">${inner}</code>`;
-    });
-  }
-
-  // Derive 5-station telemetry model for SVG schematic + KPI strip
   function deriveTelemetry(rep) {
-    const { map } = collectAllFindings(rep);
-    const osName = OS_LABELS[rep.os] || rep.os || "—";
+    const map = collectAllFindings(rep);
+    const osName = OS_LABELS[rep.os] || rep.os || "";
 
     // 1. Device & uplink
     let uplinkSev = "info";
-    let uplinkVal = "未知出口";
+    let uplinkVal = "本机网卡";
     let uplinkSub = `${osName} ${rep.arch || ""}`.trim();
-    let v6Pill = "IPv6 未检";
-    let v6Sev = "info";
+    let v6Sub = "";
 
     if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
       uplinkSev = "fail";
-      uplinkVal = "未连接网络";
-      uplinkSub = map["netinfo.offline"] ? "无活跃物理网卡" : "无默认路由";
+      uplinkVal = "未联网";
+      uplinkSub = map["netinfo.offline"] ? "无活跃网卡" : "无默认路由";
     } else if (map["netinfo.online"]) {
       uplinkSev = "ok";
       const f = map["netinfo.online"][0];
@@ -232,94 +284,78 @@
         uplinkVal = titleMatch[1];
         uplinkSub = `网关 ${titleMatch[2]}`;
       } else {
-        const defEv = findEvidence(f, "default_route");
-        const m = defEv.match(/dev\s+(.+?)(?:\s+metric|$)/);
-        uplinkVal = m ? m[1] : f.title.replace(/^已联网：出口网卡\s*/, "").split("，")[0];
-        const gwM = defEv.match(/via\s+(\S+)/);
-        uplinkSub = gwM ? `网关 ${gwM[1]}` : `${osName} ${rep.arch || ""}`;
+        uplinkVal = f.title.replace(/^已联网：出口网卡\s*/, "").split("，")[0];
       }
     } else if (map["netinfo.gateway_error"]) {
       uplinkSev = "warn";
-      uplinkVal = "路由读取异常";
-      uplinkSub = `${osName} ${rep.arch || ""}`.trim();
+      uplinkVal = "路由异常";
     }
 
-    if (map["netinfo.ipv6_public"]) {
-      v6Pill = "IPv6 连通";
-      v6Sev = "ok";
-    } else if (map["netinfo.ipv6_unreachable"]) {
-      v6Pill = "IPv6 异常";
-      v6Sev = "warn";
-    } else if (map["netinfo.ipv6_none"]) {
-      v6Pill = "仅 IPv4";
-      v6Sev = "info";
-    }
+    if (map["netinfo.ipv6_public"]) v6Sub = "IPv6 连通";
+    else if (map["netinfo.ipv6_unreachable"]) v6Sub = "IPv6 异常";
+    else if (map["netinfo.ipv6_none"]) v6Sub = "仅 IPv4";
 
-    // 2. Gateway / L2 isolation
+    // 2. Gateway / L2
     let gwSev = uplinkSev === "fail" ? "fail" : "ok";
     let gwTitle = uplinkSev === "fail" ? "无网关" : "校园网关";
-    let gwSub = uplinkSev === "fail" ? "请先接入校园网" : "未测二层隔离";
+    let gwSub = v6Sub || (uplinkSev === "fail" ? "请先接入网络" : "出口正常");
     let gwSection = "netinfo";
 
     if (map["peer.proxy_arp"]) {
       const f = map["peer.proxy_arp"][0];
       gwSev = f.severity;
-      gwTitle = f.severity === "fail" ? "Proxy ARP 隔离" : "ARP代答·三层通";
-      gwSub = f.severity === "fail" ? "二层局域网受阻" : "部分端口可达";
+      gwTitle = f.severity === "fail" ? "网关隔离" : "ARP 代答";
+      gwSub = f.severity === "fail" ? "Proxy ARP 拦截" : "部分端口可达";
       gwSection = "peer";
     } else if (map["peer.l2_ok"]) {
       gwSev = "ok";
-      gwTitle = "二层局域网互通";
-      gwSub = map["peer.port_open"] ? "端口开放可直连" : map["peer.port_filtered"] ? "注意对方防火墙" : "可直达对端 MAC";
+      gwTitle = "局域网互通";
+      gwSub = map["peer.port_open"] ? "端口开放直连" : map["peer.port_filtered"] ? "检查防火墙" : "二层可达";
       gwSection = "peer";
     } else if (map["peer.arp_incomplete"]) {
       gwSev = "fail";
       gwTitle = "ARP 无回应";
-      gwSub = "对端离线或被隔离";
+      gwSub = "离线或被隔离";
       gwSection = "peer";
     } else if (map["peer.route_via_tunnel"]) {
       gwSev = "warn";
-      gwTitle = "局域网被代理劫持";
-      gwSub = "请开启绕过局域网";
+      gwTitle = "局域网走代理";
+      gwSub = "建议绕过内网";
       gwSection = "peer";
     } else if (map["netinfo.cgnat_conflict"]) {
       gwSev = "warn";
-      gwTitle = "100.64 网段冲突";
-      gwSub = "与 Tailscale 重叠";
-    } else if (map["netinfo.multi_uplink"]) {
-      gwSev = "info";
-      gwTitle = "多网卡并存";
-      gwSub = "注意默认路由优先级";
+      gwTitle = "网段冲突";
+      gwSub = "100.64 重叠";
     }
 
-    // 3. Proxy TUN layer
+    // 3. Proxy TUN
     let proxySev = "ok";
-    let proxyTitle = "无代理 TUN";
-    let proxySub = "流量直出物理网卡";
+    let proxyTitle = "直通无代理";
+    let proxySub = "未开启 TUN 模式";
     let tsArcSev = "ok";
     let tsArcLabel = "";
 
     if (map["proxy.ts_route_hijacked"]) {
       proxySev = "fail";
-      proxyTitle = "代理劫持虚拟网";
-      proxySub = "100.64/10 被 TUN 抢走";
+      proxyTitle = "代理劫持";
+      proxySub = "100.64/10 被抢走";
       tsArcSev = "fail";
-      tsArcLabel = "100.64/10 被代理 TUN 劫持";
+      tsArcLabel = "100.64/10 虚拟通道被代理 TUN 劫持";
     } else if (map["proxy.lan_captured"] || map["proxy.magicdns_fakeip"]) {
       proxySev = "warn";
-      proxyTitle = map["proxy.magicdns_fakeip"] ? "MagicDNS Fake-IP" : "局域网被代理接管";
-      proxySub = map["proxy.magicdns_fakeip"] ? "需加 +.ts.net 白名单" : "建议绕过局域网";
+      proxyTitle = map["proxy.magicdns_fakeip"] ? "Fake-IP 劫持" : "内网进代理";
+      proxySub = map["proxy.magicdns_fakeip"] ? "需加 +.ts.net" : "建议绕过局域网";
     } else if (map["proxy.endpoint_via_tun"]) {
       const f = map["proxy.endpoint_via_tun"][0];
       proxySev = f.severity;
-      proxyTitle = f.severity === "warn" ? "打洞出口走 TUN" : "TUN 拆分路由";
-      proxySub = f.severity === "warn" ? "默认路由指向代理" : "已安全绕过或直连";
+      proxyTitle = f.severity === "warn" ? "出口走代理" : "代理分流";
+      proxySub = f.severity === "warn" ? "默认路由走 TUN" : "正常绕过直连";
     } else if (map["proxy.tun_detected"]) {
       const f = map["proxy.tun_detected"][0];
       const tunName = f.title.replace(/^检测到开启了代理 TUN 网卡：/, "");
       proxySev = "ok";
-      proxyTitle = `TUN: ${truncateVisual(tunName, 14)}`;
-      proxySub = map["proxy.ts_route_ok"] ? "100.64/10 正常分流" : "已识别代理虚拟网卡";
+      proxyTitle = `TUN · ${truncateVisual(tunName, 12)}`;
+      proxySub = map["proxy.ts_route_ok"] ? "分流正常" : "已识别虚拟网卡";
     } else if (!map["proxy.no_tun"] && !map["proxy.ts_route_ok"]) {
       proxySev = "skip";
       proxyTitle = "未检测代理";
@@ -328,194 +364,190 @@
 
     if (map["proxy.ts_route_ok"] && tsArcSev !== "fail") {
       tsArcSev = "ok";
-      tsArcLabel = "Tailscale 100.64/10 虚拟通道正常直通";
+      tsArcLabel = "Tailscale 100.64/10 虚拟通道直通";
     }
 
-    // 4. NAT / UDP traversal
+    // 4. NAT / UDP
     let natSev = "skip";
     let natTitle = "未检测 NAT";
     let natSub = "—";
     if (map["nat.no_nat"]) {
       natSev = "ok";
-      natTitle = "公网 IPv4 无 NAT";
+      natTitle = "公网无 NAT";
       natSub = "直连条件极佳";
     } else if (map["nat.easy"]) {
       natSev = "ok";
-      natTitle = "NAT 容易打洞";
+      natTitle = "容易打洞";
       const ev = (map["nat.easy"][0].evidence || [])[0];
-      natSub = ev ? ev.value : "映射端口稳定一致";
+      natSub = ev ? ev.value : "端口映射稳定";
     } else if (map["nat.hard"]) {
       natSev = "warn";
       natTitle = "对称型 NAT";
-      natSub = "较难打洞，易走中继";
+      natSub = "较难打洞";
     } else if (map["nat.udp_blocked"]) {
       natSev = "fail";
-      natTitle = "UDP 出站被封";
+      natTitle = "UDP 被封";
       natSub = "无法 P2P 打洞";
     } else if (map["nat.via_proxy"]) {
       natSev = "warn";
-      natTitle = "代理 TUN 跳过";
-      natSub = "关 TUN 后测真实 NAT";
+      natTitle = "代理跳过";
+      natSub = "关 TUN 测真实 NAT";
     } else if (map["nat.single_server"]) {
       natSev = "info";
-      natTitle = "UDP 畅通（单样本）";
-      natSub = "仅 1 台 STUN 响应";
+      natTitle = "UDP 畅通";
+      natSub = "仅单节点响应";
     } else if (map["nat.dns_failed"]) {
       natSev = "warn";
-      natTitle = "STUN 域名失败";
-      natSub = "无法解析探测服务器";
+      natTitle = "STUN 解析失败";
+      natSub = "请检查 DNS";
     }
 
-    // 5. Tailscale mesh peers
+    // 5. Tailscale
     let tsSev = "skip";
-    let tsTitle = "未启用 Tailscale";
-    let tsSub = "可安装用于跨隔离直连";
+    let tsTitle = "未启用";
+    let tsSub = "未安装 Tailscale";
     const directList = map["tailscale.peer_direct"] || [];
     const relayList = (map["tailscale.peer_relay"] || []).concat(map["tailscale.peer_relay_lan"] || []);
     const hasTS = Boolean(map["tailscale.self"]);
 
-    if (map["tailscale.not_installed"]) {
-      tsSev = "skip";
-      tsTitle = "未安装 Tailscale";
-      tsSub = "未使用组网工具";
-    } else if (map["tailscale.not_running"]) {
+    if (map["tailscale.not_running"]) {
       tsSev = "warn";
-      tsTitle = "Tailscale 未运行";
-      tsSub = "请打开或登录客户端";
+      tsTitle = "未运行";
+      tsSub = "请打开客户端";
     } else if (hasTS) {
       if (relayList.length > 0) {
         tsSev = "warn";
         tsTitle = `${directList.length} 直连 · ${relayList.length} 中继`;
-        tsSub = map["tailscale.peer_relay_lan"] ? "同校园网绕中继" : "部分设备走 DERP";
+        tsSub = map["tailscale.peer_relay_lan"] ? "同网段绕中继" : "走 DERP 中继";
       } else if (directList.length > 0) {
         tsSev = "ok";
         const rtt = findEvidence(directList[0], "rtt_ms");
-        tsTitle = `${directList.length} 台在线直连`;
-        tsSub = rtt ? `实测延迟 ${rtt} ms` : "P2P 直连畅通";
+        tsTitle = `${directList.length} 台直连`;
+        tsSub = rtt ? `实测 ${rtt} ms` : "P2P 通道畅通";
       } else if (map["tailscale.health"]) {
         tsSev = "warn";
-        tsTitle = "客户端存在告警";
-        tsSub = "请查看健康提示";
+        tsTitle = "存在告警";
+        tsSub = "查看下方提示";
       } else if (map["tailscale.peer_idle"]) {
         tsSev = "info";
-        tsTitle = "在线设备空闲";
-        tsSub = "可点「逐台 Ping」实测";
+        tsTitle = "设备空闲";
+        tsSub = "点 Ping 实测";
       } else {
         tsSev = "info";
-        tsTitle = "暂无在线对端";
-        tsSub = map["tailscale.peer_offline"] ? "其余设备当前离线" : "等待其他设备登录";
+        tsTitle = "已就绪";
+        tsSub = map["tailscale.peer_offline"] ? "对端均离线" : "无其他设备";
       }
     }
 
     return {
-      uplink: { sev: uplinkSev, title: uplinkVal, sub: uplinkSub, v6Pill, v6Sev, section: "netinfo" },
-      gw: { sev: gwSev, title: gwTitle, sub: gwSub, section: gwSection },
-      proxy: { sev: proxySev, title: proxyTitle, sub: proxySub, section: "proxy" },
-      nat: { sev: natSev, title: natTitle, sub: natSub, section: "nat" },
-      ts: { sev: tsSev, title: tsTitle, sub: tsSub, section: "tailscale" },
+      uplink: { glyph: "device", sev: uplinkSev, title: uplinkVal, sub: uplinkSub, section: "netinfo" },
+      gw: { glyph: "gateway", sev: gwSev, title: gwTitle, sub: gwSub, section: gwSection },
+      proxy: { glyph: "proxy", sev: proxySev, title: proxyTitle, sub: proxySub, section: "proxy" },
+      nat: { glyph: "nat", sev: natSev, title: natTitle, sub: natSub, section: "nat" },
+      ts: { glyph: "tailscale", sev: tsSev, title: tsTitle, sub: tsSub, section: "tailscale" },
       tsArc: { show: hasTS || Boolean(map["proxy.ts_route_hijacked"]) || Boolean(map["proxy.ts_route_ok"]), sev: tsArcSev, label: tsArcLabel },
     };
   }
 
-  function sevColorVar(sev) {
+  function toneColor(sev) {
     switch (sev) {
-      case "ok": return "var(--ok)";
-      case "warn": return "var(--warn)";
-      case "fail": return "var(--fail)";
-      case "info": return "var(--info)";
-      default: return "var(--skip)";
+      case "ok": return "var(--green)";
+      case "warn": return "var(--orange)";
+      case "fail": return "var(--red)";
+      case "info": return "var(--blue)";
+      default: return "var(--gray)";
     }
   }
 
-  function sevBgVar(sev) {
+  function toneSoft(sev) {
     switch (sev) {
-      case "ok": return "var(--ok-bg)";
-      case "warn": return "var(--warn-bg)";
-      case "fail": return "var(--fail-bg)";
-      case "info": return "var(--info-bg)";
-      default: return "var(--skip-bg)";
+      case "ok": return "var(--green-soft)";
+      case "warn": return "var(--orange-soft)";
+      case "fail": return "var(--red-soft)";
+      case "info": return "var(--blue-soft)";
+      default: return "var(--gray-soft)";
     }
   }
 
-  function renderTopology(tel) {
+  // Apple AirPort Utility-inspired Spatial Network Map with gliding light pearls
+  function renderSpatialMap(tel) {
     const mount = document.getElementById("topology-mount");
     if (!mount) return;
 
-    const nodes = [
-      { key: "DEVICE", badge: tel.uplink.v6Pill, badgeSev: tel.uplink.v6Sev, ...tel.uplink },
-      { key: "GATEWAY · L2", badge: tel.gw.sev === "fail" ? "被隔离" : tel.gw.sev === "ok" ? "正常" : "注意", badgeSev: tel.gw.sev, ...tel.gw },
-      { key: "PROXY TUN", badge: tel.proxy.sev === "fail" ? "劫持" : tel.proxy.sev === "warn" ? "提醒" : tel.proxy.sev === "ok" ? "正常" : "跳过", badgeSev: tel.proxy.sev, ...tel.proxy },
-      { key: "NAT · UDP", badge: tel.nat.sev === "ok" ? "可打洞" : tel.nat.sev === "fail" ? "受阻" : tel.nat.sev === "warn" ? "受限" : "跳过", badgeSev: tel.nat.sev, ...tel.nat },
-      { key: "TAILSCALE", badge: tel.ts.sev === "ok" ? "直连" : tel.ts.sev === "warn" ? "需关注" : tel.ts.sev === "info" ? "在线" : "未启用", badgeSev: tel.ts.sev, ...tel.ts },
-    ];
+    const nodes = [tel.uplink, tel.gw, tel.proxy, tel.nat, tel.ts];
+    const xs = [104, 297, 490, 683, 876];
+    const cy = 114;
+    const r = 34;
 
-    const cardW = 176;
-    const cardH = 114;
-    const startX = 20;
-    const gap = 40;
-    const cardY = 74;
-    const midY = cardY + cardH / 2;
-
-    let linksSVG = "";
+    let beams = "";
     for (let i = 0; i < nodes.length - 1; i++) {
-      const x1 = startX + i * (cardW + gap) + cardW;
-      const x2 = x1 + gap;
+      const x1 = xs[i] + r + 8;
+      const x2 = xs[i + 1] - r - 8;
       const worst = (nodes[i].sev === "fail" || nodes[i + 1].sev === "fail") ? "fail"
         : (nodes[i].sev === "warn" || nodes[i + 1].sev === "warn") ? "warn"
         : (nodes[i].sev === "skip" || nodes[i + 1].sev === "skip") ? "skip" : "ok";
-      const col = sevColorVar(worst);
-      const animCls = worst === "ok" || worst === "info" ? "topo-flow" : "";
-      linksSVG += `<line x1="${x1}" y1="${midY}" x2="${x2}" y2="${midY}" stroke="${col}" stroke-width="2" ${animCls ? `class="${animCls}"` : `stroke-dasharray="${worst === "skip" ? "3 4" : "5 4"}"`} opacity="${worst === "skip" ? "0.45" : "0.85"}"/>`;
+      const col = toneColor(worst);
+      const pid = `beam-${i}`;
+      beams += `<path id="${pid}" d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="var(--hairline-strong)" stroke-width="2" stroke-linecap="round"/>`;
+
       if (worst === "fail") {
-        const cx = (x1 + x2) / 2;
-        linksSVG += `<circle cx="${cx}" cy="${midY}" r="7" fill="var(--surface)" stroke="var(--fail)" stroke-width="1.6"/>
-          <path d="M${cx - 2.6} ${midY - 2.6} L${cx + 2.6} ${midY + 2.6} M${cx + 2.6} ${midY - 2.6} L${cx - 2.6} ${midY + 2.6}" stroke="var(--fail)" stroke-width="1.6" stroke-linecap="round"/>`;
-      } else {
-        linksSVG += `<polygon points="${x2 - 1},${midY} ${x2 - 7},${midY - 4} ${x2 - 7},${midY + 4}" fill="${col}" opacity="${worst === "skip" ? "0.45" : "0.9"}"/>`;
+        const mx = (x1 + x2) / 2;
+        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="4 5" opacity="0.7"/>`;
+        beams += `<circle cx="${mx}" cy="${cy}" r="9" fill="var(--surface)" stroke="${col}" stroke-width="1.6"/>
+          <path d="M${mx - 3} ${cy - 3} L${mx + 3} ${cy + 3} M${mx + 3} ${cy - 3} L${mx - 3} ${cy + 3}" stroke="${col}" stroke-width="1.7" stroke-linecap="round"/>`;
+      } else if (worst === "ok" || worst === "info") {
+        const begin = `${(i * 0.45).toFixed(2)}s`;
+        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" opacity="0.35"/>`;
+        beams += `<circle cx="-20" cy="-20" r="3.4" fill="${col}" opacity="0">
+          <animateMotion dur="2.2s" begin="${begin}" repeatCount="indefinite" path="M ${x1} ${cy} L ${x2} ${cy}"/>
+          <animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.12;0.88;1" dur="2.2s" begin="${begin}" repeatCount="indefinite"/>
+        </circle>`;
+      } else if (worst === "warn") {
+        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" class="ap-beam-dash" opacity="0.78"/>`;
       }
     }
 
-    let arcSVG = "";
+    let arc = "";
     if (tel.tsArc.show && tel.tsArc.label) {
-      const ax1 = startX + cardW / 2;
-      const ax2 = startX + 4 * (cardW + gap) + cardW / 2;
-      const acol = sevColorVar(tel.tsArc.sev);
-      const abg = sevBgVar(tel.tsArc.sev);
-      const midX = (ax1 + ax2) / 2;
-      arcSVG = `
-        <path d="M ${ax1} ${cardY} C ${ax1} 18, ${ax2} 18, ${ax2} ${cardY}" fill="none" stroke="${acol}" stroke-width="1.7" class="${tel.tsArc.sev === "ok" ? "topo-flow" : ""}" stroke-dasharray="5 5" opacity="0.82"/>
-        <rect x="${midX - 134}" y="12" width="268" height="24" rx="12" fill="var(--surface)" stroke="${acol}" stroke-width="1.1"/>
-        <rect x="${midX - 134}" y="12" width="268" height="24" rx="12" fill="${abg}"/>
-        <text x="${midX}" y="28" text-anchor="middle" fill="${acol}" font-size="11.5" font-weight="600" font-family="var(--font-sans)">${esc(tel.tsArc.label)}</text>
+      const col = toneColor(tel.tsArc.sev);
+      const soft = toneSoft(tel.tsArc.sev);
+      const arcPath = `M ${xs[0]} ${cy - r - 6} C ${xs[0]} 24, ${xs[4]} 24, ${xs[4]} ${cy - r - 6}`;
+      arc += `<path d="${arcPath}" fill="none" stroke="${col}" stroke-width="1.7" stroke-dasharray="${tel.tsArc.sev === "ok" ? "5 5" : "4 4"}" opacity="0.62"/>`;
+      if (tel.tsArc.sev === "ok") {
+        arc += `<circle cx="-20" cy="-20" r="3.5" fill="${col}" opacity="0">
+          <animateMotion dur="3.8s" repeatCount="indefinite" path="${arcPath}"/>
+          <animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.08;0.92;1" dur="3.8s" repeatCount="indefinite"/>
+        </circle>`;
+      }
+      arc += `
+        <rect x="358" y="18" width="264" height="26" rx="13" fill="var(--surface)"/>
+        <rect x="358" y="18" width="264" height="26" rx="13" fill="${soft}"/>
+        <text x="490" y="35" text-anchor="middle" fill="${col}" font-size="11.5" font-weight="600" font-family="var(--font-sans)">${esc(tel.tsArc.label)}</text>
       `;
     }
 
-    let nodesSVG = "";
-    nodes.forEach((n, idx) => {
-      const x = startX + idx * (cardW + gap);
-      const col = sevColorVar(n.sev);
-      const bCol = sevColorVar(n.badgeSev);
-      const bBg = sevBgVar(n.badgeSev);
-      const pillText = truncateVisual(n.badge, 12);
-      const pillUnits = Array.from(pillText).reduce((acc, ch) => acc + visualUnits(ch), 0);
-      const pillW = Math.min(84, Math.max(46, pillUnits * 5.8 + 18));
-      nodesSVG += `
-        <g class="topo-node" data-scroll="${esc(n.section)}" tabindex="0" role="button" aria-label="定位到 ${esc(n.title)}">
-          <rect class="topo-card-rect" x="${x}" y="${cardY}" width="${cardW}" height="${cardH}" rx="12" fill="var(--surface)" stroke="${n.sev === "fail" || n.sev === "warn" ? col : "var(--border-strong)"}" stroke-width="${n.sev === "fail" || n.sev === "warn" ? "1.5" : "1.1"}"/>
-          <rect x="${x + 1}" y="${cardY + 1}" width="${cardW - 2}" height="4" rx="2" fill="${col}" opacity="0.9"/>
-          <text x="${x + 14}" y="${cardY + 25}" fill="var(--text-muted)" font-size="9.5" font-weight="600" letter-spacing="0.08em" font-family="var(--font-mono)">${esc(n.key)}</text>
-          <rect x="${x + cardW - pillW - 12}" y="${cardY + 13}" width="${pillW}" height="18" rx="9" fill="${bBg}"/>
-          <text x="${x + cardW - pillW / 2 - 12}" y="${cardY + 25.5}" text-anchor="middle" fill="${bCol}" font-size="10" font-weight="650" font-family="var(--font-sans)">${esc(pillText)}</text>
-          <text x="${x + 14}" y="${cardY + 62}" fill="var(--text)" font-size="13.5" font-weight="700" font-family="var(--font-display)">${esc(truncateVisual(n.title, 19))}</text>
-          <text x="${x + 14}" y="${cardY + 86}" fill="var(--text-secondary)" font-size="11.5" font-family="var(--font-sans)">${esc(truncateVisual(n.sub, 22))}</text>
-          <circle cx="${x + 18}" cy="${cardY + cardH - 12}" r="3.5" fill="${col}"/>
-          <text x="${x + 27}" y="${cardY + cardH - 8.5}" fill="var(--text-muted)" font-size="10" font-family="var(--font-mono)">${esc(n.section)}</text>
+    let medallions = "";
+    nodes.forEach((n, i) => {
+      const cx = xs[i];
+      const col = toneColor(n.sev);
+      const soft = toneSoft(n.sev);
+      medallions += `
+        <g class="ap-node" data-scroll="${esc(n.section)}" tabindex="0" role="button" aria-label="定位到 ${esc(n.title)}">
+          <g class="ap-squircle">
+            <rect x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" rx="20" fill="var(--surface)" stroke="${n.sev === "fail" || n.sev === "warn" ? col : "var(--hairline-strong)"}" stroke-width="${n.sev === "fail" || n.sev === "warn" ? "1.6" : "1.1"}"/>
+            <rect x="${cx - r + 5}" y="${cy - r + 5}" width="${r * 2 - 10}" height="${r * 2 - 10}" rx="15" fill="${soft}" opacity="0.65"/>
+            <g transform="translate(${cx}, ${cy})" style="color:${col}">${NODE_GLYPHS[n.glyph]}</g>
+            <circle cx="${cx + r - 6}" cy="${cy - r + 6}" r="5.5" fill="var(--surface)"/>
+            <circle cx="${cx + r - 6}" cy="${cy - r + 6}" r="3.6" fill="${col}"/>
+          </g>
+          <text x="${cx}" y="${cy + r + 24}" text-anchor="middle" fill="var(--text)" font-size="13.5" font-weight="600" font-family="var(--font-display)">${esc(truncateVisual(n.title, 18))}</text>
+          <text x="${cx}" y="${cy + r + 44}" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-family="var(--font-sans)">${esc(truncateVisual(n.sub, 20))}</text>
         </g>`;
     });
 
-    mount.innerHTML = `<svg class="topo-svg" viewBox="0 0 1080 206" xmlns="http://www.w3.org/2000/svg">${arcSVG}${linksSVG}${nodesSVG}</svg>`;
+    mount.innerHTML = `<svg class="airport-svg" viewBox="0 0 980 212" xmlns="http://www.w3.org/2000/svg">${arc}${beams}${medallions}</svg>`;
 
-    mount.querySelectorAll(".topo-node").forEach((el) => {
+    mount.querySelectorAll(".ap-node").forEach((el) => {
       const jump = () => scrollToSection(el.getAttribute("data-scroll"));
       el.addEventListener("click", jump);
       el.addEventListener("keydown", (ev) => {
@@ -529,9 +561,9 @@
 
   function scrollToSection(checkID) {
     if (!checkID) return;
-    const card = document.querySelector(`.section-card[data-check-id="${CSS.escape(checkID)}"]`);
+    const card = document.querySelector(`.group-card[data-check-id="${CSS.escape(checkID)}"]`);
     if (!card) {
-      showToast(`当前报告中暂无「${checkID}」分项`);
+      showToast("当前报告中暂无该分项");
       return;
     }
     card.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -545,95 +577,94 @@
     state.report = rep;
     const sum = computeSummary(rep);
     const worst = worstSev(sum);
-    const total = sum.ok + sum.info + sum.warn + sum.fail + sum.skip;
-
-    // Header meta
-    const verEl = document.getElementById("meta-version");
-    if (verEl) verEl.textContent = rep.version || boot.version || "v0.1";
-    const osName = OS_LABELS[rep.os] || rep.os || "";
     const totalMs = (rep.sections || []).reduce((acc, s) => acc + (s.elapsed_ms || 0), 0);
+    const osName = OS_LABELS[rep.os] || rep.os || "";
+
+    const verEl = document.getElementById("meta-version");
+    if (verEl) verEl.textContent = rep.version || boot.version || "";
+
     const envEl = document.getElementById("meta-env");
     if (envEl) {
-      envEl.textContent = `${osName} ${rep.arch || ""} · ${rep.command || "diagnose"} · ${state.redact ? "已脱敏" : "原值视图"}`;
+      const t = formatTimeShort(rep.started_at);
+      envEl.textContent = `${osName} ${rep.arch || ""}${t ? ` · ${t}` : ""}`.trim();
     }
-    const modeText = document.getElementById("mode-badge-text");
-    if (modeText) {
-      modeText.textContent = state.mode === "live" ? "仅本机回环 · 零遥测" : "离线单文件报告";
+
+    const pillText = document.getElementById("status-pill-text");
+    if (pillText) {
+      pillText.textContent = state.mode === "live"
+        ? (state.redact ? "脱敏保护已开启 · 仅本机运行" : "本机原值视图 · 仅本机运行")
+        : (state.redact ? "离线交互报告 · 已脱敏" : "离线交互报告 · 未脱敏");
     }
+
     const staticPrivacy = document.getElementById("static-privacy-badge");
     if (staticPrivacy) {
-      staticPrivacy.className = `static-privacy-badge static-only ${state.redact ? "redacted" : "raw"}`;
-      staticPrivacy.textContent = state.redact ? "已脱敏 · 可安全分享" : "未脱敏 · 仅限本机查看";
+      staticPrivacy.className = `privacy-chip static-only ${state.redact ? "redacted" : "raw"}`;
+      staticPrivacy.textContent = state.redact ? "已脱敏" : "未脱敏";
     }
-    const schemaEl = document.getElementById("footer-schema");
-    if (schemaEl) schemaEl.textContent = `schema v${rep.schema_version || 1} · ${rep.version || ""}`;
 
-    // Hero verdict
-    const heroCard = document.getElementById("hero-card");
-    if (heroCard) heroCard.setAttribute("data-worst", worst);
+    const footerSchema = document.getElementById("footer-schema");
+    if (footerSchema) footerSchema.textContent = `${rep.version || ""} · schema v${rep.schema_version || 1}`.trim();
 
-    const timeEl = document.getElementById("hero-time");
-    if (timeEl) timeEl.textContent = `${formatDateTime(rep.started_at)} · 累计耗时 ${totalMs} ms`;
+    // Hero copy & aura
+    const hero = document.getElementById("hero");
+    if (hero) hero.setAttribute("data-worst", worst);
 
     const titleEl = document.getElementById("verdict-title");
     const descEl = document.getElementById("verdict-desc");
     if (sum.fail > 0) {
-      titleEl.textContent = `发现 ${sum.fail} 项关键阻塞问题，已定位到具体原因`;
-      descEl.textContent = `另有 ${sum.warn} 项提醒、${sum.ok} 项正常。建议先查看下方标红卡片里的「怎么办」步骤。`;
+      titleEl.textContent = `发现 ${sum.fail} 项连接阻塞`;
+      descEl.textContent = `已为你定位到根因，另有 ${sum.warn} 项提醒、${sum.ok} 项正常。按下方步骤处理即可恢复。`;
     } else if (sum.warn > 0) {
-      titleEl.textContent = `基础连通可用，但有 ${sum.warn} 项提醒建议排查`;
-      descEl.textContent = `共检测通过 ${sum.ok} 项正常指标。若远程桌面延迟偏高或打洞困难，请按提醒项逐条核对。`;
+      titleEl.textContent = `基础连通可用，有 ${sum.warn} 项提醒`;
+      descEl.textContent = `共通过 ${sum.ok} 项核心检测。如果远程桌面偏卡或打洞不顺，可优先核对提醒项。`;
     } else {
-      titleEl.textContent = `网络状态通畅，${sum.ok} 项核心检测全部正常`;
-      descEl.textContent = `未发现明显的代理劫持、隔离阻塞或 UDP 封锁问题，多设备互联条件良好。`;
+      titleEl.textContent = `网络畅通，${sum.ok} 项核心正常`;
+      descEl.textContent = `未发现代理抢占路由、校园网阻塞或 UDP 封锁，多设备互联条件良好。`;
     }
 
-    // Stacked bar & counts
-    const barEl = document.getElementById("summary-bar");
-    const countsEl = document.getElementById("summary-counts");
-    if (barEl && countsEl) {
-      const segs = [
-        ["ok", sum.ok, "正常"],
-        ["info", sum.info, "提示"],
-        ["warn", sum.warn, "提醒"],
-        ["fail", sum.fail, "问题"],
-        ["skip", sum.skip, "跳过"],
+    // Apple product-spec inline callout strip
+    const specsEl = document.getElementById("hero-specs");
+    if (specsEl) {
+      const items = [
+        { val: String(sum.ok), lbl: "项正常", tone: "tone-ok", filter: "ok" },
       ];
-      barEl.innerHTML = segs
-        .filter(([, n]) => n > 0)
-        .map(([k, n]) => `<span class="bar-seg ${k}" style="width:${(n / Math.max(1, total)) * 100}%"></span>`)
-        .join("");
-      countsEl.innerHTML = segs
-        .filter(([, n]) => n > 0)
-        .map(([k, n, lbl]) => `<span class="count-chip"><i class="dot dot-${k}"></i><strong>${n}</strong> ${lbl}</span>`)
-        .join("");
-    }
+      if (sum.warn > 0) items.push({ val: String(sum.warn), lbl: "项提醒", tone: "tone-warn", filter: "attention" });
+      if (sum.fail > 0) items.push({ val: String(sum.fail), lbl: "项阻塞", tone: "tone-fail", filter: "attention" });
+      items.push({ val: `${totalMs} ms`, lbl: "体检耗时", tone: "", filter: "all" });
 
-    // KPI tiles + SVG topology
-    const tel = deriveTelemetry(rep);
-    const kpiGrid = document.getElementById("kpi-grid");
-    if (kpiGrid) {
-      const kpis = [
-        { label: "出口网卡与 IPv6", val: tel.uplink.title, sub: `${tel.uplink.sub} · ${tel.uplink.v6Pill}`, sev: tel.uplink.sev, target: "netinfo" },
-        { label: "NAT 与打洞能力", val: tel.nat.title, sub: tel.nat.sub, sev: tel.nat.sev, target: "nat" },
-        { label: "代理分流状态", val: tel.proxy.title, sub: tel.proxy.sub, sev: tel.proxy.sev, target: "proxy" },
-        { label: "组网与设备互通", val: tel.gw.section === "peer" ? tel.gw.title : tel.ts.title, sub: tel.gw.section === "peer" ? tel.gw.sub : tel.ts.sub, sev: tel.gw.section === "peer" ? tel.gw.sev : tel.ts.sev, target: tel.gw.section === "peer" ? "peer" : "tailscale" },
-      ];
-      kpiGrid.innerHTML = kpis.map((k) => `
-        <div class="kpi-tile" data-scroll="${esc(k.target)}">
-          <div class="kpi-head">
-            <span class="kpi-label">${esc(k.label)}</span>
-            <i class="dot dot-${esc(k.sev)}"></i>
-          </div>
-          <div class="kpi-value" title="${esc(k.val)}">${esc(k.val)}</div>
-          <div class="kpi-sub mono" title="${esc(k.sub)}">${esc(k.sub)}</div>
+      specsEl.innerHTML = items.map((it, idx) => `
+        ${idx > 0 ? `<span class="spec-sep" aria-hidden="true"></span>` : ""}
+        <div class="spec-item" data-jump-filter="${it.filter}">
+          <span class="spec-val mono ${it.tone}">${esc(it.val)}</span>
+          <span class="spec-lbl">${esc(it.lbl)}</span>
         </div>`).join("");
-      kpiGrid.querySelectorAll(".kpi-tile").forEach((el) => {
-        el.addEventListener("click", () => scrollToSection(el.getAttribute("data-scroll")));
+
+      specsEl.querySelectorAll(".spec-item").forEach((el) => {
+        el.addEventListener("click", () => {
+          const targetFilter = el.getAttribute("data-jump-filter");
+          if (targetFilter) applyFilter(targetFilter);
+          const sec = document.querySelector(".details-header");
+          if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
       });
     }
 
-    renderTopology(tel);
+    // Apple Watch-style health ring
+    const scoredTotal = Math.max(1, sum.ok + sum.warn + sum.fail);
+    const ratio = sum.ok / scoredTotal;
+    const circumference = 2 * Math.PI * 16;
+    const ring = document.getElementById("ring-progress");
+    const scoreEl = document.getElementById("health-score");
+    const capEl = document.getElementById("health-caption");
+    if (ring) {
+      ring.style.stroke = toneColor(worst);
+      ring.style.strokeDashoffset = String(circumference * (1 - Math.max(0.08, ratio)));
+    }
+    if (scoreEl) scoreEl.textContent = `${sum.ok} / ${scoredTotal}`;
+    if (capEl) capEl.textContent = sum.fail > 0 ? "存在阻塞" : sum.warn > 0 ? "基本可用" : "全部通畅";
+
+    const tel = deriveTelemetry(rep);
+    renderSpatialMap(tel);
     renderSections(rep);
   }
 
@@ -642,12 +673,12 @@
     if (!stack) return;
     const sections = rep.sections || [];
     if (sections.length === 0) {
-      stack.innerHTML = `<div class="panel empty-state">暂无诊断数据</div>`;
+      stack.innerHTML = `<div class="glass-card empty-card">暂无诊断数据</div>`;
       return;
     }
 
     let html = "";
-    let shownFindings = 0;
+    let count = 0;
 
     for (const sec of sections) {
       const findings = (sec.findings || []).filter((f) => {
@@ -656,77 +687,102 @@
         return true;
       });
       if (findings.length === 0) continue;
-      shownFindings += findings.length;
+      count += findings.length;
 
-      const icon = SECTION_ICONS[sec.check_id] || SECTION_ICONS.netinfo;
-      const rowsHTML = findings.map((f) => {
-        const meta = SEV_META[f.severity] || SEV_META.info;
+      const rows = findings.map((f) => {
+        const sv = SEV_ICON[f.severity] || SEV_ICON.info;
         const fixHTML = Array.isArray(f.fix) && f.fix.length > 0
-          ? `<div class="fix-box">
-               <div class="fix-label">怎么办</div>
-               <ol class="fix-list">${f.fix.map((step) => `<li>${renderFixStep(step)}</li>`).join("")}</ol>
+          ? `<div class="fix-panel">
+               <div class="fix-title">建议操作</div>
+               <ol class="fix-steps">${f.fix.map((step) => `<li>${renderFixStep(step)}</li>`).join("")}</ol>
              </div>`
           : "";
         const evHTML = Array.isArray(f.evidence) && f.evidence.length > 0
-          ? `<details class="evidence-details" ${state.evidenceExpanded ? "open" : ""}>
-               <summary class="mono">查看技术依据（${f.evidence.length} 项）</summary>
-               <table class="evidence-table mono">
-                 <tbody>${f.evidence.map((e) => `<tr><td class="ev-key">${esc(e.key)}</td><td class="ev-val">${esc(e.value)}</td></tr>`).join("")}</tbody>
-               </table>
-             </details>`
+          ? `<div class="ev-wrap ${state.evidenceExpanded ? "open" : ""}">
+               <button type="button" class="ev-trigger" aria-expanded="${state.evidenceExpanded}">
+                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                 <span>技术依据（${f.evidence.length} 项）</span>
+               </button>
+               <div class="ev-body">
+                 <div class="ev-inner">
+                   <div class="ev-grid mono">
+                     ${f.evidence.map((e) => `<div class="ev-row"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
+                   </div>
+                 </div>
+               </div>
+             </div>`
           : "";
 
         return `
-          <article class="finding-row" data-sev="${esc(f.severity)}">
-            <div class="finding-top">
-              <div class="finding-title-wrap">
-                <span class="sev-badge ${meta.cls}">${meta.label}</span>
+          <article class="finding-item">
+            <span class="finding-medallion ${sv.tone}" aria-hidden="true">${sv.svg}</span>
+            <div class="finding-body">
+              <div class="finding-head">
                 <div class="finding-title">${esc(f.title)}</div>
+                <span class="finding-rule mono">${esc(f.id)}</span>
               </div>
-              <span class="rule-id mono">${esc(f.id)}</span>
+              ${f.detail ? `<p class="finding-detail">${formatInlineCommands(f.detail)}</p>` : ""}
+              ${fixHTML}
+              ${evHTML}
             </div>
-            ${f.detail ? `<p class="finding-detail">${formatInlineCommands(f.detail)}</p>` : ""}
-            ${fixHTML}
-            ${evHTML}
           </article>`;
       }).join("");
 
       html += `
-        <section class="section-card" data-check-id="${esc(sec.check_id)}">
-          <header class="section-head">
-            <div class="section-head-left">
-              <span class="section-icon" aria-hidden="true">${icon}</span>
-              <span class="section-title">${esc(sec.title)}</span>
-              <span class="section-id mono">${esc(sec.check_id)}</span>
+        <section class="group-card" data-check-id="${esc(sec.check_id)}">
+          <header class="group-head">
+            <div class="group-head-left">
+              <span class="group-title">${esc(sec.title)}</span>
             </div>
-            <span class="section-elapsed mono">${sec.elapsed_ms || 0} ms</span>
+            <span class="group-time mono">${sec.elapsed_ms || 0} ms</span>
           </header>
-          <div class="findings-list">${rowsHTML}</div>
+          <div>${rows}</div>
         </section>`;
     }
 
-    if (shownFindings === 0) {
-      stack.innerHTML = `<div class="panel empty-state">当前筛选条件下没有匹配的结论，可切换回「全部」查看完整体检项。</div>`;
+    if (count === 0) {
+      stack.innerHTML = `<div class="glass-card empty-card">当前筛选条件下没有匹配的诊断项，切回「全部」可查看完整结果。</div>`;
       return;
     }
 
     stack.innerHTML = html;
 
-    // Bind copy buttons & inline command copy
+    // Smooth accordion toggles
+    stack.querySelectorAll(".ev-trigger").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const wrap = btn.closest(".ev-wrap");
+        if (!wrap) return;
+        const open = wrap.classList.toggle("open");
+        btn.setAttribute("aria-expanded", String(open));
+      });
+    });
+
+    // Copy buttons
     stack.querySelectorAll("[data-copy]").forEach((el) => {
       el.addEventListener("click", async () => {
         const text = el.getAttribute("data-copy") || "";
         const ok = await copyText(text, "已复制到剪贴板");
-        if (ok && el.classList.contains("code-copy-btn")) {
+        if (ok && el.classList.contains("mac-copy-btn")) {
           const old = el.textContent;
-          el.textContent = "已复制 ✓";
+          el.textContent = "已复制";
           setTimeout(() => { el.textContent = old; }, 1600);
         }
       });
     });
   }
 
-  // Merge a single-section report (peer / tailscale --ping) into current live report
+  function applyFilter(nextFilter) {
+    state.filter = nextFilter || "all";
+    const group = document.getElementById("filter-pills");
+    if (group) {
+      group.querySelectorAll(".seg-opt").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
+      });
+      syncSegmentedThumb(group);
+    }
+    if (state.report) renderSections(state.report);
+  }
+
   function mergeSectionReport(singleRep) {
     if (!singleRep || !Array.isArray(singleRep.sections) || singleRep.sections.length === 0) return;
     if (!state.report || !Array.isArray(state.report.sections)) {
@@ -736,11 +792,9 @@
     const incoming = singleRep.sections[0];
     const nextSections = state.report.sections.slice();
     const idx = nextSections.findIndex((s) => s.check_id === incoming.check_id);
-    if (idx >= 0) {
-      nextSections[idx] = incoming;
-    } else {
-      nextSections.push(incoming);
-    }
+    if (idx >= 0) nextSections[idx] = incoming;
+    else nextSections.push(incoming);
+
     const merged = {
       ...state.report,
       started_at: singleRep.started_at || state.report.started_at,
@@ -748,7 +802,7 @@
     };
     merged.summary = computeSummary(merged);
     renderReport(merged);
-    setTimeout(() => scrollToSection(incoming.check_id), 80);
+    setTimeout(() => scrollToSection(incoming.check_id), 90);
   }
 
   async function apiPost(path, payload) {
@@ -773,7 +827,7 @@
 
   async function runDiagnose() {
     if (state.mode !== "live" || state.busy) return;
-    setBusy(true, "正在体检网卡、IPv6、NAT、代理与 Tailscale…");
+    setBusy(true, "正在体检…");
     try {
       const res = await apiPost("/api/diagnose", { redact: state.redact });
       const rep = await res.json();
@@ -781,10 +835,12 @@
       showToast(state.redact ? "体检完成（已脱敏）" : "体检完成（本机原值）");
     } catch (err) {
       showToast(err.message || "体检执行失败");
-      const titleEl = document.getElementById("verdict-title");
-      const descEl = document.getElementById("verdict-desc");
-      if (titleEl && !state.report) titleEl.textContent = "体检请求未能完成";
-      if (descEl && !state.report) descEl.textContent = err.message || "请检查本地服务是否仍在运行。";
+      if (!state.report) {
+        const t = document.getElementById("verdict-title");
+        const d = document.getElementById("verdict-desc");
+        if (t) t.textContent = "未能完成本次体检";
+        if (d) d.textContent = err.message || "请确认本机 tongle 服务正在运行。";
+      }
     } finally {
       setBusy(false);
     }
@@ -817,7 +873,7 @@
       }
     }
 
-    setBusy(true, `正在探测同网段设备隔离状态…`);
+    setBusy(true, "正在探测同网段设备…");
     try {
       const res = await apiPost("/api/peer", { target, ports, redact: state.redact });
       const rep = await res.json();
@@ -833,17 +889,17 @@
   async function runTSPing() {
     if (state.mode !== "live" || state.busy) return;
     const stEl = document.getElementById("ts-ping-status");
-    if (stEl) stEl.textContent = "正在逐台 Ping 实测打洞与延迟…";
-    setBusy(true, "正在执行 Tailscale --ping 实测…");
+    if (stEl) stEl.textContent = "正在实测打洞与往返延迟…";
+    setBusy(true, "正在执行 Tailscale Ping…");
     try {
       const res = await apiPost("/api/tailscale", { ping: true, redact: state.redact });
       const rep = await res.json();
       mergeSectionReport(rep);
-      if (stEl) stEl.textContent = `最近实测：${formatDateTime(rep.started_at)}`;
-      showToast("Tailscale 延迟实测完成");
+      if (stEl) stEl.textContent = `最近实测 ${formatTimeShort(rep.started_at)}`;
+      showToast("延迟实测完成");
     } catch (err) {
       if (stEl) stEl.textContent = err.message || "实测失败";
-      showToast(err.message || "Tailscale 实测失败");
+      showToast(err.message || "实测失败");
     } finally {
       setBusy(false);
     }
@@ -852,10 +908,7 @@
   async function exportHTML() {
     if (state.mode !== "live" || !state.report || state.busy) return;
     try {
-      const res = await apiPost("/api/export-html", {
-        report: state.report,
-        redacted: state.redact,
-      });
+      const res = await apiPost("/api/export-html", { report: state.report, redacted: state.redact });
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -865,9 +918,9 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("已导出离线交互式 HTML 报告");
+      showToast("已导出离线交互报告");
     } catch (err) {
-      showToast(err.message || "导出 HTML 失败");
+      showToast(err.message || "导出失败");
     }
   }
 
@@ -882,25 +935,26 @@
     if (copyJsonBtn) {
       copyJsonBtn.addEventListener("click", () => {
         if (!state.report) return;
-        copyText(JSON.stringify(state.report, null, 2), state.redact ? "已复制脱敏 JSON" : "已复制 JSON 报告");
+        copyText(JSON.stringify(state.report, null, 2), state.redact ? "已复制脱敏 JSON" : "已复制 JSON");
       });
     }
 
     const redactGroup = document.getElementById("redact-toggle");
     if (redactGroup) {
-      const syncRedactUI = () => {
-        redactGroup.querySelectorAll(".seg-btn").forEach((b) => {
-          const val = b.getAttribute("data-redact") === "true";
-          b.classList.toggle("active", val === state.redact);
+      const sync = () => {
+        redactGroup.querySelectorAll(".seg-opt").forEach((b) => {
+          b.classList.toggle("active", (b.getAttribute("data-redact") === "true") === state.redact);
         });
+        syncSegmentedThumb(redactGroup);
       };
-      syncRedactUI();
-      redactGroup.querySelectorAll(".seg-btn").forEach((b) => {
+      requestAnimationFrame(sync);
+      window.addEventListener("resize", () => syncSegmentedThumb(redactGroup));
+      redactGroup.querySelectorAll(".seg-opt").forEach((b) => {
         b.addEventListener("click", () => {
           const next = b.getAttribute("data-redact") === "true";
           if (next === state.redact || state.busy) return;
           state.redact = next;
-          syncRedactUI();
+          sync();
           runDiagnose();
         });
       });
@@ -908,12 +962,10 @@
 
     const filterGroup = document.getElementById("filter-pills");
     if (filterGroup) {
-      filterGroup.querySelectorAll(".filter-pill").forEach((pill) => {
-        pill.addEventListener("click", () => {
-          state.filter = pill.getAttribute("data-filter") || "all";
-          filterGroup.querySelectorAll(".filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
-          if (state.report) renderSections(state.report);
-        });
+      requestAnimationFrame(() => syncSegmentedThumb(filterGroup));
+      window.addEventListener("resize", () => syncSegmentedThumb(filterGroup));
+      filterGroup.querySelectorAll(".seg-opt").forEach((pill) => {
+        pill.addEventListener("click", () => applyFilter(pill.getAttribute("data-filter") || "all"));
       });
     }
 
@@ -921,9 +973,11 @@
     if (evBtn) {
       evBtn.addEventListener("click", () => {
         state.evidenceExpanded = !state.evidenceExpanded;
-        evBtn.textContent = state.evidenceExpanded ? "收起全部依据" : "展开全部依据";
-        document.querySelectorAll(".evidence-details").forEach((d) => {
-          d.open = state.evidenceExpanded;
+        evBtn.textContent = state.evidenceExpanded ? "收起技术依据" : "展开技术依据";
+        document.querySelectorAll(".ev-wrap").forEach((w) => {
+          w.classList.toggle("open", state.evidenceExpanded);
+          const btn = w.querySelector(".ev-trigger");
+          if (btn) btn.setAttribute("aria-expanded", String(state.evidenceExpanded));
         });
       });
     }
@@ -936,6 +990,7 @@
   }
 
   initTheme();
+  initParallaxAndReveal();
   wireControls();
 
   if (state.mode === "static" && state.report) {

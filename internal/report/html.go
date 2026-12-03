@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,17 @@ var uiStyleCSS string
 
 //go:embed ui/app.js
 var uiAppJS string
+
+//go:embed ui/hero-light.webp
+var uiHeroLightWebP []byte
+
+//go:embed ui/hero-dark.webp
+var uiHeroDarkWebP []byte
+
+var (
+	uiHeroLightDataURI = "data:image/webp;base64," + base64.StdEncoding.EncodeToString(uiHeroLightWebP)
+	uiHeroDarkDataURI  = "data:image/webp;base64," + base64.StdEncoding.EncodeToString(uiHeroDarkWebP)
+)
 
 // HTMLOptions 控制单文件静态可视化报告渲染。
 type HTMLOptions struct {
@@ -99,6 +111,8 @@ func writeShell(w io.Writer, bootJSON []byte) error {
 	// 单次非递归替换，防止用户数据中的占位符字面量被二次替换
 	rep := strings.NewReplacer(
 		"/*__TONGLE_STYLE__*/", uiStyleCSS,
+		"/*__TONGLE_HERO_LIGHT__*/", uiHeroLightDataURI,
+		"/*__TONGLE_HERO_DARK__*/", uiHeroDarkDataURI,
 		"/*__TONGLE_BOOTSTRAP__*/", safeJSONForScript(bootJSON),
 		"/*__TONGLE_SCRIPT__*/", uiAppJS,
 	)
