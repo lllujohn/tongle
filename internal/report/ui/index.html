@@ -1,18 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
   <link rel="icon" type="image/webp" href="__TONGLE_LOGO_URI__">
   <title>通了 — 校园网多设备连通诊断台</title>
   <style>/*__TONGLE_STYLE__*/</style>
 </head>
 <body>
-  <!-- 滚动进入账单区时的顶部羽化遮蔽带 -->
+  <!-- 滚动羽化遮罩带 -->
   <div class="scroll-veil" id="scroll-veil" aria-hidden="true"></div>
 
-  <!-- 顶部实色黑曜石胶囊主控栏（内嵌项目徽标，窄屏零溢出） -->
+  <!-- 顶部悬浮黑曜石胶囊主控栏 -->
   <header class="capsule-dock" role="banner">
     <nav class="capsule-nav" aria-label="全局控制栏">
       <a class="brand-lockup" href="#stage-top">
@@ -23,13 +23,13 @@
       <div class="capsule-links">
         <a class="cap-link" href="#stage-top">协议栈</a>
         <a class="cap-link live-only" href="#probe-bench">实测台</a>
-        <a class="cap-link" href="#ledger-anchor">诊断单</a>
+        <a class="cap-link" href="#ledger-anchor">诊断卷宗</a>
       </div>
 
       <div class="capsule-controls">
         <button type="button" class="cap-util live-only" id="btn-redact" aria-pressed="true" title="切换是否隐藏 IP、MAC 与设备名">已脱敏</button>
         <span class="cap-badge static-only" id="static-flag">离线报告</span>
-        <button type="button" class="cap-util" id="btn-theme">暗底</button>
+        <button type="button" class="cap-util" id="btn-theme">亮底</button>
         <button type="button" class="cap-cta magnetic live-only" id="btn-diagnose">
           <span class="roll-label" data-text="重测"><span>重测</span></span>
         </button>
@@ -38,16 +38,15 @@
   </header>
 
   <main id="stage-top">
-    <!-- 第一幕：无轨迹深空流星尾画布 × 3D 视差等轴测五层分解台 -->
+    <!-- 第一幕：无轨迹深空流星尾画布 × 精加工蓝宝石玻璃边框等轴测舱 -->
     <section class="hero-stage" aria-label="五层网络链路与深空信号场">
       <canvas id="meteor-canvas" aria-hidden="true"></canvas>
 
       <div class="stage-shell">
-        <!-- 左翼：项目主徽章铭牌 + 核心结论 + 磁吸双按钮 + 聚焦层读数 -->
         <div class="stage-editorial" id="verdict-block" data-worst="info">
           <div class="hero-brand-seal">
             <div class="seal-medallion" id="seal-medallion">
-              <img class="seal-img" src="__TONGLE_LOGO_URI__" width="50" height="50" alt="通了 项目徽标" decoding="async">
+              <img class="seal-img" src="__TONGLE_LOGO_URI__" width="48" height="48" alt="通了 项目徽标" decoding="async">
             </div>
             <div class="seal-meta">
               <div class="seal-title">通了 TONGLE · 校园网多设备诊断</div>
@@ -63,7 +62,7 @@
 
           <div class="hero-actions">
             <button type="button" class="hero-btn hero-btn-primary magnetic" id="btn-hero-focus">
-              <span class="roll-label" id="hero-focus-roll" data-text="查看诊断单"><span>查看诊断单</span></span>
+              <span class="roll-label" data-text="查看诊断卷宗"><span>查看诊断卷宗</span></span>
             </button>
             <button type="button" class="hero-btn hero-btn-light magnetic live-only" id="btn-hero-probe">
               <span class="roll-label" data-text="测同网段隔离"><span>测同网段隔离</span></span>
@@ -72,7 +71,7 @@
 
           <div class="layer-readout" id="focus-readout" data-sev="info">
             <div class="readout-top mono">
-              <span class="readout-code" id="focus-code">L1–L5 // 采样中</span>
+              <span class="readout-code" id="focus-code">L1–L5</span>
               <span class="readout-state" id="focus-state">□ 待命</span>
               <button type="button" class="motion-link mono" id="btn-motion">暂停流星</button>
             </div>
@@ -80,116 +79,139 @@
           </div>
         </div>
 
-        <!-- 右翼：支持鼠标 3D 视差倾角与边缘追光高光的等轴测蓝图舱 -->
+        <!-- 右翼：双层精加工蓝宝石倒角边框 + 顶缘光学高光 + 3D 视差等轴测舱 -->
         <div class="iso-perspective">
-          <div class="iso-chamber" id="iso-chamber">
-            <span class="fiducial tl" aria-hidden="true">+</span>
-            <span class="fiducial tr" aria-hidden="true">+</span>
-            <span class="fiducial bl" aria-hidden="true">+</span>
-            <span class="fiducial br" aria-hidden="true">+</span>
+          <div class="iso-bezel" id="iso-chamber">
+            <div class="iso-chamber-inner">
+              <!-- 内嵌极细光学 L 型视场角标（取代生硬的字符 +） -->
+              <span class="opt-corner tl" aria-hidden="true"></span>
+              <span class="opt-corner tr" aria-hidden="true"></span>
+              <span class="opt-corner bl" aria-hidden="true"></span>
+              <span class="opt-corner br" aria-hidden="true"></span>
 
-            <div class="plate-head mono">
-              <span>STACK // L1–L5</span>
-              <span id="plate-bypass-tag">100.64/10 STANDBY</span>
-            </div>
+              <div class="plate-head mono">
+                <span class="plate-label-dot"><i aria-hidden="true"></i>STACK · L1–L5</span>
+                <span class="plate-status-chip" id="plate-bypass-tag">100.64 STANDBY</span>
+              </div>
 
-            <svg id="iso-svg" viewBox="0 0 540 436" role="group" aria-label="L1 至 L5 等轴测网络协议分解图"></svg>
+              <svg id="iso-svg" viewBox="0 0 540 436" role="group" aria-label="L1 至 L5 等轴测网络协议分解图"></svg>
 
-            <div class="plate-foot mono">
-              <span id="stage-meta">0 通路 · 0 提醒 · 0 阻塞</span>
-              <span>AXONOMETRIC 30°</span>
+              <div class="plate-foot mono">
+                <span id="stage-meta">0 通路 · 0 提醒 · 0 阻塞</span>
+                <span>AXONOMETRIC 30°</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 第二幕：带鼠标追光高光与字符乱码解码的四色极性遥测通栏 -->
+    <!-- 第二幕：零间距四色极性遥测通栏 -->
     <section class="polarity-strip" aria-label="L1 至 L5 关键层实时状态通栏">
       <button type="button" class="pol-cell pol-cobalt" data-jump="netinfo" data-layer-ref="0">
-        <span class="pol-label mono">L1–L2 / 出口与校园网关</span>
+        <span class="pol-label mono">L1–L2 · 出口与校园网关</span>
         <strong class="pol-val mono" id="metric-uplink">采样中…</strong>
         <span class="pol-sub" id="metric-uplink-sub">读取默认路由与双栈地址</span>
         <span class="pol-mark mono" id="px-uplink" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-carbon" data-jump="proxy" data-layer-ref="2">
-        <span class="pol-label mono">L3 / 代理与路由分流</span>
+        <span class="pol-label mono">L3 · 代理与路由分流</span>
         <strong class="pol-val mono" id="metric-proxy">采样中…</strong>
         <span class="pol-sub" id="metric-proxy-sub">检查 TUN 网卡与组网排除路由</span>
         <span class="pol-mark mono" id="px-proxy" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-slate" data-jump="nat" data-layer-ref="3">
-        <span class="pol-label mono">L4 / NAT 传输锥体</span>
+        <span class="pol-label mono">L4 · NAT 传输锥体</span>
         <strong class="pol-val mono" id="metric-nat">采样中…</strong>
         <span class="pol-sub" id="metric-nat-sub">STUN UDP 端口映射规律</span>
         <span class="pol-mark mono" id="px-nat" aria-hidden="true">■</span>
       </button>
 
       <button type="button" class="pol-cell pol-stone" data-jump="tailscale" data-layer-ref="4">
-        <span class="pol-label mono">L5 / Tailscale 组网</span>
+        <span class="pol-label mono">L5 · Tailscale 组网</span>
         <strong class="pol-val mono" id="metric-ts">采样中…</strong>
         <span class="pol-sub" id="metric-ts-sub">节点直连、DERP 中继与延迟</span>
         <span class="pol-mark mono" id="px-ts" aria-hidden="true">■</span>
       </button>
     </section>
 
-    <!-- 第三幕：高反差瑞士建筑网格工作区 -->
-    <section class="swiss-workspace" id="ledger-anchor">
-      <div class="workspace-grid">
-        <aside class="rail-pane">
-          <div class="rail-sticky">
-            <div class="rail-section">
-              <div class="rail-heading mono">LAYERS // 诊断章节</div>
-              <nav class="chapter-index" id="chapter-index" aria-label="诊断章节目录"></nav>
-            </div>
+    <!-- 第三幕：统一建筑质感的独立仪器实测台 × 画册跨栏式诊断卷宗（彻底告别文档侧边栏） -->
+    <section class="studio-bay" id="ledger-anchor">
+      <div class="bay-shell">
+        <!-- 3A：通栏双舱仪器实测台（仅实时模式可见） -->
+        <section class="probe-deck live-only" id="probe-bench" aria-label="主动发包实测仪器台">
+          <div class="deck-bezel spotlight-surface">
+            <div class="deck-grid">
+              <!-- 左舱：L2 局域网二层隔离探测 -->
+              <form class="deck-bay" id="peer-form" novalidate>
+                <div class="bay-head">
+                  <span class="bay-num mono">L2</span>
+                  <div>
+                    <label class="bay-title" for="peer-ip">同网段二层隔离实测</label>
+                    <p class="bay-desc">输入宿舍或实验室另一台设备的内网 IP，验证是否被校园网关 ARP 代答隔离。</p>
+                  </div>
+                </div>
 
-            <div class="rail-section probe-console live-only" id="probe-bench">
-              <div class="rail-heading mono">ACTIVE PROBE // 主动实测</div>
-
-              <form class="probe-module" id="peer-form" novalidate>
-                <label class="probe-title" for="peer-ip">L2 同网段二层隔离探测</label>
-                <p class="probe-hint">输入宿舍或实验室另一台设备的局域网 IP，实测是否被校园网关 ARP 代答拦截。</p>
-                <input type="text" id="peer-ip" class="arch-input mono" placeholder="对方 IP，如 10.0.126.157" autocomplete="off" spellcheck="false" required>
-                <div class="probe-split">
-                  <input type="text" id="peer-ports" class="arch-input mono" placeholder="选填端口，如 3389" autocomplete="off" spellcheck="false" aria-label="探测端口（可选，逗号分隔）">
-                  <button type="submit" class="arch-btn arch-btn-solid" id="btn-peer-run">测这台</button>
+                <div class="fused-slot">
+                  <input type="text" id="peer-ip" class="slot-input slot-ip mono" placeholder="对方内网 IP，如 10.0.126.157" autocomplete="off" spellcheck="false" required>
+                  <span class="slot-divider" aria-hidden="true"></span>
+                  <input type="text" id="peer-ports" class="slot-input slot-port mono" placeholder="选填端口，如 3389" autocomplete="off" spellcheck="false" aria-label="探测端口（可选，逗号分隔）">
+                  <button type="submit" class="slot-btn magnetic" id="btn-peer-run">
+                    <span class="roll-label" data-text="测这台"><span>测这台</span></span>
+                  </button>
                 </div>
                 <div class="probe-err" id="peer-error" role="alert"></div>
               </form>
 
-              <div class="probe-module">
-                <div class="probe-title">L5 Tailscale 真实往返延迟</div>
-                <p class="probe-hint" id="ts-ping-status">向每台在线节点发包实测 P2P 直连或 DERP 中继延迟。</p>
-                <button type="button" class="arch-btn arch-btn-outline" id="btn-ts-ping">发包实测延迟</button>
+              <!-- 右舱：L5 Tailscale 真实往返延迟 -->
+              <div class="deck-bay deck-bay-side">
+                <div class="bay-head">
+                  <span class="bay-num mono">L5</span>
+                  <div>
+                    <div class="bay-title">Tailscale 真实延迟实测</div>
+                    <p class="bay-desc" id="ts-ping-status">向在线节点发包实测 P2P 直连或 DERP 真实往返延迟。</p>
+                  </div>
+                </div>
+
+                <div class="deck-side-foot">
+                  <button type="button" class="instrument-btn magnetic" id="btn-ts-ping">
+                    <span class="roll-label" data-text="发包实测延迟"><span>发包实测延迟</span></span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </aside>
+        </section>
 
-        <div class="ledger-column">
-          <div class="ledger-toolbar">
-            <div class="filter-group" id="filter-tabs" role="tablist" aria-label="条目筛选">
-              <button type="button" class="filter-btn active" data-filter="all">全部条目</button>
-              <button type="button" class="filter-btn" data-filter="attention">提醒与阻塞</button>
-              <button type="button" class="filter-btn" data-filter="ok">正常通路</button>
-            </div>
-
-            <div class="ledger-tools">
-              <button type="button" class="tool-link mono" id="btn-toggle-evidence">[+] 展开依据</button>
-              <button type="button" class="tool-link mono live-only" id="btn-export-html">导出 HTML</button>
-              <button type="button" class="tool-link mono" id="btn-copy-json">复制 JSON</button>
-            </div>
+        <!-- 3B：画册式全链路诊断卷宗导航与控制条 -->
+        <div class="dossier-bar">
+          <div class="dossier-filters" id="filter-tabs" role="tablist" aria-label="卷宗筛选">
+            <button type="button" class="pill-filter active" data-filter="all">全部层级</button>
+            <button type="button" class="pill-filter" data-filter="attention">提醒与阻塞</button>
+            <button type="button" class="pill-filter" data-filter="ok">正常通路</button>
+            <span class="filter-sep" aria-hidden="true"></span>
+            <div class="layer-jumps" id="chapter-index" aria-label="协议层直达"></div>
           </div>
 
-          <div class="chapters" id="sections-stack"></div>
-
-          <footer class="ledger-foot">
-            <span>默认只读 · 零遥测 · 探测均在本机回环完成</span>
-            <span class="mono"><span id="meta-version">v0.1</span> · <span id="footer-schema">schema v1</span></span>
-          </footer>
+          <div class="dossier-tools">
+            <button type="button" class="tool-pill mono" id="btn-toggle-evidence" aria-expanded="false">展开全部依据</button>
+            <button type="button" class="tool-pill mono live-only" id="btn-export-html">导出网页</button>
+            <button type="button" class="tool-pill mono" id="btn-copy-json">复制 JSON</button>
+          </div>
         </div>
+
+        <!-- 3C：不对称画册跨栏卷宗正文（左：巨幅 L1–L5 粘性脊柱 / 右：精加工诊断面板） -->
+        <div class="dossier-spreads" id="sections-stack"></div>
+
+        <footer class="bay-foot">
+          <div class="foot-left">
+            <img class="foot-logo" src="__TONGLE_LOGO_URI__" width="20" height="20" alt="" decoding="async">
+            <span>默认只读 · 零遥测 · 所有探测均在本机回环完成</span>
+          </div>
+          <span class="mono"><span id="meta-version">v0.1</span> · <span id="footer-schema">schema v1</span></span>
+        </footer>
       </div>
     </section>
   </main>

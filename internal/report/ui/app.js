@@ -10,7 +10,6 @@
   }
 
   const mqlReduced = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  const mqlDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   const state = {
     mode: boot.mode === "live" ? "live" : "static",
@@ -24,9 +23,8 @@
     filter: "all",
     evidenceExpanded: false,
     busy: false,
-    userPinnedTheme: false,
     motionPaused: mqlReduced ? mqlReduced.matches : false,
-    pointer: { x: -999, y: -999, vx: 0, vy: 0, active: false },
+    pointer: { x: -999, y: -999, active: false },
   };
 
   document.body.setAttribute("data-mode", state.mode);
@@ -42,11 +40,11 @@
   };
 
   const CHECK_META = {
-    netinfo: { order: 1, tag: "L1", layerIdx: 0 },
-    peer: { order: 2, tag: "L2", layerIdx: 1 },
-    proxy: { order: 3, tag: "L3", layerIdx: 2 },
-    nat: { order: 4, tag: "L4", layerIdx: 3 },
-    tailscale: { order: 5, tag: "L5", layerIdx: 4 },
+    netinfo: { order: 1, tag: "L1", short: "出口", layerIdx: 0 },
+    peer: { order: 2, tag: "L2", short: "隔离", layerIdx: 1 },
+    proxy: { order: 3, tag: "L3", short: "代理", layerIdx: 2 },
+    nat: { order: 4, tag: "L4", short: "NAT", layerIdx: 3 },
+    tailscale: { order: 5, tag: "L5", short: "组网", layerIdx: 4 },
   };
 
   function esc(str) {
@@ -162,7 +160,7 @@
   }
 
   // =========================================================================
-  // 主题极性与系统色彩偏好同步
+  // 主题极性管理（默认统一黑曜石质感，支持切换暖灰白画册底色）
   // =========================================================================
   const ISO_DARK_PALETTE = {
     chamber: "#0B0E15",
@@ -185,46 +183,35 @@
   };
 
   function syncThemeUI() {
-    const dark = document.documentElement.getAttribute("data-theme") === "dark";
+    const dark = document.documentElement.getAttribute("data-theme") !== "light";
     const btn = document.getElementById("btn-theme");
     if (btn) btn.textContent = dark ? "亮底" : "暗底";
   }
 
   function initTheme() {
     let saved = null;
-    try { saved = localStorage.getItem("tongle-theme"); } catch (_) {}
-    if (saved === "dark" || saved === "light") {
-      state.userPinnedTheme = true;
+    try { saved = localStorage.getItem("tongle-theme-v2"); } catch (_) {}
+    if (saved === "light" || saved === "dark") {
       document.documentElement.setAttribute("data-theme", saved);
-    } else if (mqlDark && mqlDark.matches) {
+    } else {
       document.documentElement.setAttribute("data-theme", "dark");
     }
     syncThemeUI();
 
-    if (mqlDark && mqlDark.addEventListener) {
-      mqlDark.addEventListener("change", (ev) => {
-        if (!state.userPinnedTheme) {
-          document.documentElement.setAttribute("data-theme", ev.matches ? "dark" : "light");
-          syncThemeUI();
-        }
-      });
-    }
-
     const btn = document.getElementById("btn-theme");
     if (btn) {
       btn.addEventListener("click", () => {
-        state.userPinnedTheme = true;
-        const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        const cur = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
         const next = cur === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
-        try { localStorage.setItem("tongle-theme", next); } catch (_) {}
+        try { localStorage.setItem("tongle-theme-v2", next); } catch (_) {}
         syncThemeUI();
       });
     }
   }
 
   // =========================================================================
-  // 业务数据推导：统一 L1–L5 模型与自动瓶颈聚焦
+  // 业务数据推导
   // =========================================================================
   function collectAllFindings(rep) {
     const map = {};
@@ -373,7 +360,7 @@
       metricVal: "原生直连",
       metricSub: "未检测到代理 TUN 网卡",
     };
-    let bypass = { active: false, sev: "ok", tag: "DIRECT // NO TUN" };
+    let bypass = { active: false, sev: "ok", tag: "DIRECT" };
 
     if (map["proxy.ts_route_hijacked"]) {
       l2.sev = "fail";
@@ -504,7 +491,7 @@
   }
 
   // =========================================================================
-  // 第一幕背景：无轨迹深空流星尾画布 + 鼠标交互微流星（#meteor-canvas）
+  // 第一幕背景：无轨迹深空流星尾画布 + 3D 视差蓝宝石追光
   // =========================================================================
   const meteorCanvas = document.getElementById("meteor-canvas");
   const heroStage = document.querySelector(".hero-stage");
@@ -517,7 +504,6 @@
   let sparkMeteors = [];
   let lastFrameTs = 0;
 
-  // 3D 视差阻尼状态
   const tilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
 
   function buildGrainPattern() {
@@ -542,12 +528,10 @@
     grainPattern = mctx.createPattern(off, "repeat");
   }
 
-  // 生成一颗无预显轨道、带指数收窄彗尾的流星
   function spawnMeteor(tier, initialSpread = false) {
-    // 统一优雅天顶倾角（右上 -> 左下，约 153°~159°，平行秩序感且绝不杂乱）
     const angle = (155 + (Math.random() - 0.5) * 5) * (Math.PI / 180);
-    const ux = Math.cos(angle); // < 0
-    const uy = Math.sin(angle); // > 0
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
 
     let speed, tailLen, headRadius, alpha, tone;
     if (tier === "hero") {
@@ -576,7 +560,6 @@
       y = mh * (0.06 + Math.random() * 0.78);
       delay = 0;
     } else {
-      // 从画布上方或右侧边缘外悄然划入
       if (Math.random() < 0.65) {
         x = mw * (0.2 + Math.random() * 0.95);
         y = -30 - Math.random() * 120;
@@ -624,7 +607,6 @@
     const tailX = m.x - m.ux * m.tailLen;
     const tailY = m.y - m.uy * m.tailLen;
 
-    // 正文阅读区域自动柔化亮度，确保中文主副标题绝对清晰
     const inCopyBox = mw > 900
       ? (m.x < mw * 0.44 && m.y > 160 && m.y < mh - 70)
       : (m.y > 90 && m.y < 370);
@@ -646,7 +628,6 @@
       tailRGB = "70, 128, 220";
     }
 
-    // 法向量构造真针尖水滴形流星尾（宽度与透明度双重渐隐，绝无生硬线段感）
     const nx = -m.uy;
     const ny = m.ux;
     const r = m.headRadius;
@@ -665,7 +646,6 @@
     mctx.closePath();
     mctx.fill();
 
-    // 流星头部微星冕辉光（仅在亮流星上绘制，克制精致）
     if (r >= 1.2) {
       const glowR = r * 5.2;
       const headGlow = mctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, glowR);
@@ -687,7 +667,6 @@
     mctx.clearRect(0, 0, mw, mh);
     const worst = state.telemetry ? state.telemetry.worst : "info";
 
-    // 更新并绘制主流星群（零轨道线残留）
     for (let i = 0; i < meteors.length; i++) {
       const m = meteors[i];
       if (!state.motionPaused) {
@@ -710,7 +689,6 @@
       drawSingleMeteor(m, worst);
     }
 
-    // 鼠标快速划过或点击时激发的交互微流星尾
     for (let j = sparkMeteors.length - 1; j >= 0; j--) {
       const sp = sparkMeteors[j];
       if (!state.motionPaused) {
@@ -731,7 +709,6 @@
       mctx.fillRect(0, 0, mw, mh);
     }
 
-    // 同步 3D 视差阻尼倾角（GPU transform）
     if (!state.motionPaused && isoChamber && mw > 1060) {
       tilt.cx += (tilt.tx - tilt.cx) * 0.09;
       tilt.cy += (tilt.ty - tilt.cy) * 0.09;
@@ -766,7 +743,6 @@
       state.pointer.y = ny;
       state.pointer.active = true;
 
-      // 右翼蓝图舱 3D 视差与边缘追光坐标
       if (isoChamber && mw > 1060 && !state.motionPaused) {
         const cRect = isoChamber.getBoundingClientRect();
         isoChamber.style.setProperty("--spot-x", `${Math.round(ev.clientX - cRect.left)}px`);
@@ -777,7 +753,6 @@
         tilt.tx = -uy * 3.6;
       }
 
-      // 鼠标快速挥动时沿运动矢量逸出精致微流星
       const v = Math.hypot(dx, dy);
       const now = performance.now();
       if (!state.motionPaused && v > 18 && now - lastSpawnAt > 75 && sparkMeteors.length < 8) {
@@ -805,10 +780,9 @@
       tilt.ty = 0;
     });
 
-    // 点击舞台空白处可激发一颗高亮度信号流星划过夜空
     heroStage.addEventListener("click", (ev) => {
       if (state.motionPaused) return;
-      if (ev.target.closest("button, a, .iso-chamber")) return;
+      if (ev.target.closest("button, a, .iso-bezel")) return;
       const rect = heroStage.getBoundingClientRect();
       const angle = 155 * (Math.PI / 180);
       sparkMeteors.push({
@@ -854,7 +828,7 @@
   }
 
   // =========================================================================
-  // 磁吸按钮（Magnetic Pull）与四色极性块追光交互
+  // 磁吸按钮与表面动态追光高光
   // =========================================================================
   function initAwardMicroInteractions() {
     if (mqlReduced && mqlReduced.matches) return;
@@ -872,17 +846,17 @@
       });
     });
 
-    document.querySelectorAll(".polarity-strip .pol-cell").forEach((cell) => {
-      cell.addEventListener("mousemove", (ev) => {
-        const r = cell.getBoundingClientRect();
-        cell.style.setProperty("--mx", `${Math.round(ev.clientX - r.left)}px`);
-        cell.style.setProperty("--my", `${Math.round(ev.clientY - r.top)}px`);
+    document.querySelectorAll(".polarity-strip .pol-cell, .spotlight-surface").forEach((el) => {
+      el.addEventListener("mousemove", (ev) => {
+        const r = el.getBoundingClientRect();
+        el.style.setProperty("--mx", `${Math.round(ev.clientX - r.left)}px`);
+        el.style.setProperty("--my", `${Math.round(ev.clientY - r.top)}px`);
       });
     });
   }
 
   // =========================================================================
-  // 第一幕右翼：融合式暗底等轴测五层硬件/协议分解图（#iso-svg）
+  // 第一幕右翼：30° 等轴测五层硬件/协议分解图（#iso-svg）
   // =========================================================================
   function sevHex(sev) {
     switch (sev) {
@@ -974,7 +948,15 @@
     const bypassTag = document.getElementById("plate-bypass-tag");
     if (bypassTag && model.bypass) {
       bypassTag.textContent = model.bypass.tag;
-      bypassTag.style.color = model.bypass.sev === "fail" ? P.fail : model.bypass.active ? "#78A9FF" : "";
+      if (model.bypass.sev === "fail") {
+        bypassTag.style.color = "#FF6B62";
+        bypassTag.style.borderColor = "rgba(255, 77, 66, 0.4)";
+        bypassTag.style.background = "rgba(255, 77, 66, 0.14)";
+      } else {
+        bypassTag.style.color = "";
+        bypassTag.style.borderColor = "";
+        bypassTag.style.background = "";
+      }
     }
 
     const cx = 180;
@@ -998,7 +980,7 @@
       parts.push(`
         <path d="${pathD}" fill="none" stroke="${bCol}" stroke-width="1.8" stroke-opacity="0.35"/>
         <path class="iso-packet" d="${pathD}" fill="none" stroke="${bCol}" stroke-width="2" stroke-dasharray="6 8"/>
-        <rect x="20" y="${midY - 10}" width="56" height="19" fill="${P.chamber}" stroke="${bCol}" stroke-width="1.2"/>
+        <rect x="20" y="${midY - 10}" width="56" height="19" rx="4" fill="${P.chamber}" stroke="${bCol}" stroke-width="1.2"/>
         <text x="48" y="${midY + 3.5}" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="10.5" font-weight="700">100.64</text>
       `);
     }
@@ -1111,7 +1093,7 @@
 
     if (state.busy) {
       box.setAttribute("data-sev", "info");
-      codeEl.textContent = "L1–L5 // 采样中";
+      codeEl.textContent = "L1–L5";
       stateEl.textContent = "□ 并发探测";
       nameEl.textContent = "正在只读扫描本机五层协议状态…";
       return;
@@ -1123,13 +1105,13 @@
     const l = state.telemetry.layers[effectiveIdx] || state.telemetry.layers[0];
     const mk = MARKS[l.sev] || MARKS.info;
     box.setAttribute("data-sev", l.sev);
-    codeEl.textContent = `${l.code} // ${l.section.toUpperCase()}`;
+    codeEl.textContent = `${l.code} · ${l.section.toUpperCase()}`;
     stateEl.textContent = `${mk.ch} ${mk.word}`;
     nameEl.textContent = `${l.name} — ${l.sub}`;
 
     if (heroFocusBtn) {
       const pLayer = state.telemetry.layers[state.telemetry.priorityIdx];
-      let label = "查看完整诊断单";
+      let label = "查看诊断卷宗";
       if (pLayer && pLayer.sev === "fail") {
         label = `定位 ${pLayer.code} 阻塞与修复步骤`;
       } else if (pLayer && pLayer.sev === "warn") {
@@ -1140,20 +1122,8 @@
   }
 
   // =========================================================================
-  // 诊断章节、滚动进场建筑顶线动效、目录与四色极性通栏
+  // 第三幕：画册跨栏式卷宗渲染（去机械 ID 堆叠 + 原生 <details> 依据手风琴）
   // =========================================================================
-  let chapterObserver = null;
-  if ("IntersectionObserver" in window && !(mqlReduced && mqlReduced.matches)) {
-    chapterObserver = new IntersectionObserver((entries) => {
-      entries.forEach((en) => {
-        if (en.isIntersecting) {
-          en.target.classList.add("is-visible");
-          chapterObserver.unobserve(en.target);
-        }
-      });
-    }, { threshold: 0.08 });
-  }
-
   function sortedSections(rep) {
     return (rep.sections || []).slice().sort((a, b) => {
       const oa = (CHECK_META[a.check_id] || { order: 99 }).order;
@@ -1188,17 +1158,19 @@
     return `<div>${formatInlineCommands(raw)}</div>`;
   }
 
-  function sectionWorstSev(sec) {
-    let hasWarn = false;
-    let hasOk = false;
+  function sectionStats(sec) {
+    let fail = 0, warn = 0, ok = 0;
     for (const f of sec.findings || []) {
-      if (f.severity === "fail") return "fail";
-      if (f.severity === "warn") hasWarn = true;
-      if (f.severity === "ok") hasOk = true;
+      if (f.severity === "fail") fail++;
+      else if (f.severity === "warn") warn++;
+      else if (f.severity === "ok") ok++;
     }
-    if (hasWarn) return "warn";
-    if (hasOk) return "ok";
-    return "info";
+    const worst = fail > 0 ? "fail" : warn > 0 ? "warn" : ok > 0 ? "ok" : "info";
+    let label = "状态正常";
+    if (fail > 0) label = `${fail} 处阻塞`;
+    else if (warn > 0) label = `${warn} 项提醒`;
+    else if (ok > 0) label = `${ok} 项通路`;
+    return { worst, label };
   }
 
   function updatePolarityMark(id, sev) {
@@ -1226,7 +1198,7 @@
 
     const envEl = document.getElementById("meta-env");
     if (envEl) {
-      envEl.textContent = `${osName.toUpperCase()} ${String(rep.arch || "").toUpperCase()}  //  ${totalMs} MS`;
+      envEl.textContent = `${osName.toUpperCase()} ${String(rep.arch || "").toUpperCase()}  ·  ${totalMs} MS`;
     }
 
     const stageMeta = document.getElementById("stage-meta");
@@ -1273,55 +1245,49 @@
 
     renderIsometricStack(model);
     updateLayerFocus(state.selectedLayer);
-    renderChapterIndex(rep);
-    renderChapters(rep);
+    renderLayerJumps(rep);
+    renderSpreads(rep);
     if (state.motionPaused) drawMeteorFrame(0);
   }
 
   function setActiveIndexHighlight(checkID) {
     state.activeCheckID = checkID || "";
-    document.querySelectorAll("#chapter-index .idx-item").forEach((btn) => {
+    document.querySelectorAll("#chapter-index .jump-chip").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-check-id") === state.activeCheckID);
     });
   }
 
-  function renderChapterIndex(rep) {
-    const idxNav = document.getElementById("chapter-index");
-    if (!idxNav) return;
+  function renderLayerJumps(rep) {
+    const nav = document.getElementById("chapter-index");
+    if (!nav) return;
     const sections = sortedSections(rep);
-    if (!state.activeCheckID && sections.length > 0) {
-      state.activeCheckID = sections[0].check_id;
-    }
-
     const byId = {};
     for (const s of sections) byId[s.check_id] = s;
+
     const canonical = [
-      { id: "netinfo", tag: "L1", fallbackTitle: "网络基础" },
-      { id: "peer", tag: "L2", fallbackTitle: "同网段隔离" },
-      { id: "proxy", tag: "L3", fallbackTitle: "代理冲突" },
-      { id: "nat", tag: "L4", fallbackTitle: "NAT 与 UDP" },
-      { id: "tailscale", tag: "L5", fallbackTitle: "Tailscale 连接" },
+      { id: "netinfo", tag: "L1", short: "出口" },
+      { id: "peer", tag: "L2", short: "隔离" },
+      { id: "proxy", tag: "L3", short: "代理" },
+      { id: "nat", tag: "L4", short: "NAT" },
+      { id: "tailscale", tag: "L5", short: "组网" },
     ];
 
-    idxNav.innerHTML = canonical
+    nav.innerHTML = canonical
       .filter((c) => byId[c.id] || (c.id === "peer" && state.mode === "live"))
       .map((c) => {
         const sec = byId[c.id];
-        const sev = sec ? sectionWorstSev(sec) : "info";
-        const mk = sec ? (MARKS[sev] || MARKS.info) : { ch: "□", cls: "mark-skip", word: "点击下方输入 IP 实测" };
-        const title = sec ? sec.title : `${c.fallbackTitle}（待实测）`;
+        const sev = sec ? sectionStats(sec).worst : "skip";
         const isAct = c.id === state.activeCheckID;
         return `
-          <button type="button" class="idx-item ${isAct ? "active" : ""}" data-check-id="${esc(c.id)}">
-            <span class="idx-num mono">${c.tag}</span>
-            <span class="idx-title">${esc(title)}</span>
-            <span class="idx-mark mono ${mk.cls}" title="${mk.word}">${mk.ch}</span>
+          <button type="button" class="jump-chip mono ${isAct ? "active" : ""}" data-check-id="${esc(c.id)}">
+            <span class="jump-dot sev-${sev}" aria-hidden="true"></span>
+            <span>${c.tag} ${c.short}</span>
           </button>
         `;
       })
       .join("");
 
-    idxNav.querySelectorAll(".idx-item").forEach((btn) => {
+    nav.querySelectorAll(".jump-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
         const cid = btn.getAttribute("data-check-id");
         const meta = CHECK_META[cid];
@@ -1335,7 +1301,17 @@
     });
   }
 
-  function renderChapters(rep) {
+  function syncEvidenceButtonState() {
+    const evBtn = document.getElementById("btn-toggle-evidence");
+    if (!evBtn) return;
+    const all = document.querySelectorAll("#sections-stack details.ev-details");
+    const allOpen = all.length > 0 && Array.prototype.every.call(all, (d) => d.open);
+    state.evidenceExpanded = allOpen;
+    evBtn.setAttribute("aria-expanded", String(allOpen));
+    evBtn.textContent = allOpen ? "收起全部依据" : "展开全部依据";
+  }
+
+  function renderSpreads(rep) {
     const stack = document.getElementById("sections-stack");
     if (!stack) return;
     const sections = sortedSections(rep);
@@ -1357,70 +1333,73 @@
       count += list.length;
 
       const meta = CHECK_META[sec.check_id] || { tag: `L${secIdx + 1}` };
-      const entriesHTML = list.map((f) => {
-        const mk = MARKS[f.severity] || MARKS.info;
+      const stats = sectionStats(sec);
+
+      const cardsHTML = list.map((f) => {
         const fixHTML = Array.isArray(f.fix) && f.fix.length > 0
           ? `<div class="fix-sheet">
-               <div class="fix-heading">处理步骤</div>
+               <div class="fix-heading">建议处理步骤</div>
                <ol class="fix-ol">${f.fix.map((s) => `<li>${renderFixStep(s)}</li>`).join("")}</ol>
              </div>`
           : "";
-        const evHTML = Array.isArray(f.evidence) && f.evidence.length > 0
-          ? `<div class="ev-drawer ${state.evidenceExpanded ? "open" : ""}">
-               <button type="button" class="ev-btn mono" aria-expanded="${state.evidenceExpanded}">${state.evidenceExpanded ? "[-]" : "[+]"} 原始依据 (${f.evidence.length})</button>
-               <div class="ev-table mono">
-                 ${f.evidence.map((e) => `<div class="ev-line"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
-               </div>
-             </div>`
-          : "";
+
+        const evItems = Array.isArray(f.evidence) ? f.evidence : [];
+        const evRows = [
+          { key: "probe_id", value: f.id },
+          ...evItems,
+        ];
+        const evSummaryLabel = evItems.length > 0
+          ? `查看采集依据 · ${evItems.length} 项原始字段`
+          : "查看探针标识";
+
+        const evHTML = `
+          <details class="ev-details" ${state.evidenceExpanded ? "open" : ""}>
+            <summary class="ev-summary mono">${esc(evSummaryLabel)}</summary>
+            <div class="ev-table mono">
+              ${evRows.map((e) => `<div class="ev-line"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
+            </div>
+          </details>`;
 
         return `
-          <article class="entry" data-sev="${esc(f.severity)}">
-            <span class="entry-mark ${mk.cls}" aria-hidden="true">${mk.ch}</span>
-            <div class="entry-main">
-              <div class="entry-head">
-                <div class="entry-title">${esc(f.title)}</div>
-                <span class="entry-id mono">${esc(f.id)}</span>
+          <article class="dossier-card" data-sev="${esc(f.severity)}">
+            <div class="card-top">
+              <span class="card-beacon" aria-hidden="true"></span>
+              <div class="card-main">
+                <div class="card-title">${esc(f.title)}</div>
+                ${f.detail ? `<p class="card-detail">${formatInlineCommands(f.detail)}</p>` : ""}
+                ${fixHTML}
+                ${evHTML}
               </div>
-              ${f.detail ? `<p class="entry-detail">${formatInlineCommands(f.detail)}</p>` : ""}
-              ${fixHTML}
-              ${evHTML}
             </div>
           </article>`;
       }).join("");
 
       html += `
-        <section class="chapter ${chapterObserver && !state.motionPaused ? "will-reveal" : ""}" data-check-id="${esc(sec.check_id)}">
-          <header class="chapter-head">
-            <div class="chapter-title-wrap">
-              <span class="chapter-num mono">${esc(meta.tag)}</span>
-              <h2 class="chapter-title">${esc(sec.title)}</h2>
+        <section class="spread" data-check-id="${esc(sec.check_id)}" data-worst="${stats.worst}">
+          <div class="spread-spine">
+            <div class="spine-sticky">
+              <div class="spine-code mono">${esc(meta.tag)}</div>
+              <h2 class="spine-title">${esc(sec.title)}</h2>
+              <div class="spine-meta mono">
+                <span class="spine-badge">${esc(stats.label)}</span>
+                <span>${sec.elapsed_ms || 0} ms</span>
+              </div>
             </div>
-            <span class="chapter-ms mono">${sec.elapsed_ms || 0} ms</span>
-          </header>
-          <div>${entriesHTML}</div>
+          </div>
+          <div class="spread-body">${cardsHTML}</div>
         </section>`;
     });
 
     if (count === 0) {
-      stack.innerHTML = `<div class="empty-note">当前筛选条件下没有对应条目，切回「全部条目」可查看完整结果。</div>`;
+      stack.innerHTML = `<div class="empty-note">当前筛选条件下没有对应条目，切回「全部层级」可查看完整卷宗。</div>`;
       return;
     }
 
     stack.innerHTML = html;
+    syncEvidenceButtonState();
 
-    if (chapterObserver && !state.motionPaused) {
-      stack.querySelectorAll(".chapter.will-reveal").forEach((ch) => chapterObserver.observe(ch));
-    }
-
-    stack.querySelectorAll(".ev-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const drawer = btn.closest(".ev-drawer");
-        if (!drawer) return;
-        const open = drawer.classList.toggle("open");
-        btn.setAttribute("aria-expanded", String(open));
-        btn.textContent = btn.textContent.replace(/^\[\+\]|^\[-\]/, open ? "[-]" : "[+]");
-      });
+    stack.querySelectorAll("details.ev-details").forEach((d) => {
+      d.addEventListener("toggle", syncEvidenceButtonState);
     });
 
     stack.querySelectorAll("[data-copy]").forEach((el) => {
@@ -1439,14 +1418,14 @@
   function scrollToChapter(checkID) {
     if (!checkID) return;
     setActiveIndexHighlight(checkID);
-    let el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
+    let el = document.querySelector(`.spread[data-check-id="${CSS.escape(checkID)}"]`);
     if (!el && state.filter !== "all" && state.report) {
       state.filter = "all";
-      document.querySelectorAll("#filter-tabs .filter-btn").forEach((b) => {
+      document.querySelectorAll("#filter-tabs .pill-filter").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-filter") === "all");
       });
-      renderChapters(state.report);
-      el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
+      renderSpreads(state.report);
+      el = document.querySelector(`.spread[data-check-id="${CSS.escape(checkID)}"]`);
     }
     if (!el) {
       if (checkID === "peer") {
@@ -1454,14 +1433,13 @@
         if (bench) {
           bench.scrollIntoView({ behavior: "smooth", block: "center" });
           const inp = document.getElementById("peer-ip");
-          if (inp) inp.focus();
+          if (inp) setTimeout(() => inp.focus(), 220);
           return;
         }
       }
-      showToast("当前报告未包含该章节");
+      showToast("当前报告未包含该层级");
       return;
     }
-    el.classList.add("is-visible");
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     el.classList.remove("flash");
     void el.offsetWidth;
@@ -1700,17 +1678,17 @@
       });
     });
 
-    const workspaceEl = document.getElementById("ledger-anchor");
+    const veilTriggerEl = document.querySelector(".dossier-bar") || document.getElementById("ledger-anchor");
     const syncScrollState = () => {
-      if (workspaceEl) {
-        const top = workspaceEl.getBoundingClientRect().top;
-        document.body.classList.toggle("scrolled-ledger", top <= 72);
+      if (veilTriggerEl) {
+        const top = veilTriggerEl.getBoundingClientRect().top;
+        document.body.classList.toggle("scrolled-ledger", top <= 76);
       }
-      const chapters = document.querySelectorAll(".chapter[data-check-id]");
+      const spreads = document.querySelectorAll(".spread[data-check-id]");
       let current = "";
-      chapters.forEach((ch) => {
-        if (ch.getBoundingClientRect().top <= 130) {
-          current = ch.getAttribute("data-check-id") || current;
+      spreads.forEach((sp) => {
+        if (sp.getBoundingClientRect().top <= 140) {
+          current = sp.getAttribute("data-check-id") || current;
         }
       });
       if (current && current !== state.activeCheckID) {
@@ -1734,11 +1712,11 @@
 
     const tabs = document.getElementById("filter-tabs");
     if (tabs) {
-      tabs.querySelectorAll(".filter-btn").forEach((btn) => {
+      tabs.querySelectorAll(".pill-filter").forEach((btn) => {
         btn.addEventListener("click", () => {
           state.filter = btn.getAttribute("data-filter") || "all";
-          tabs.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
-          if (state.report) renderChapters(state.report);
+          tabs.querySelectorAll(".pill-filter").forEach((b) => b.classList.toggle("active", b === btn));
+          if (state.report) renderSpreads(state.report);
         });
       });
     }
@@ -1746,16 +1724,11 @@
     const evBtn = document.getElementById("btn-toggle-evidence");
     if (evBtn) {
       evBtn.addEventListener("click", () => {
-        state.evidenceExpanded = !state.evidenceExpanded;
-        evBtn.textContent = state.evidenceExpanded ? "[-] 收起依据" : "[+] 展开依据";
-        document.querySelectorAll(".ev-drawer").forEach((d) => {
-          d.classList.toggle("open", state.evidenceExpanded);
-          const b = d.querySelector(".ev-btn");
-          if (b) {
-            b.setAttribute("aria-expanded", String(state.evidenceExpanded));
-            b.textContent = b.textContent.replace(/^\[\+\]|^\[-\]/, state.evidenceExpanded ? "[-]" : "[+]");
-          }
+        const expand = evBtn.getAttribute("aria-expanded") !== "true";
+        document.querySelectorAll("#sections-stack details.ev-details").forEach((d) => {
+          d.open = expand;
         });
+        syncEvidenceButtonState();
       });
     }
 
