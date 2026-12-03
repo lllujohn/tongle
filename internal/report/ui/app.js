@@ -14,6 +14,10 @@
     token: boot.token || "",
     redact: typeof boot.default_redact === "boolean" ? boot.default_redact : !!boot.redacted,
     report: boot.report || null,
+    telemetry: null,
+    selectedIdx: -1,
+    hoverIdx: -1,
+    pointer: { x: -999, y: -999, active: false },
     filter: "all",
     evidenceExpanded: false,
     busy: false,
@@ -22,38 +26,15 @@
   document.body.setAttribute("data-mode", state.mode);
 
   const OS_LABELS = { darwin: "macOS", windows: "Windows", linux: "Linux" };
-
-  const SEV_ICON = {
-    ok: {
-      tone: "tone-green",
-      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
-    },
-    info: {
-      tone: "tone-blue",
-      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>`,
-    },
-    warn: {
-      tone: "tone-orange",
-      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/></svg>`,
-    },
-    fail: {
-      tone: "tone-red",
-      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-    },
-    skip: {
-      tone: "tone-gray",
-      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
-    },
+  const MARKS = {
+    ok: { ch: "■", cls: "mark-ok" },
+    info: { ch: "◆", cls: "mark-info" },
+    warn: { ch: "▲", cls: "mark-warn" },
+    fail: { ch: "✕", cls: "mark-fail" },
+    skip: { ch: "–", cls: "mark-skip" },
   };
 
-  // Clean SF-Symbol inspired icons for spatial map medallions
-  const NODE_GLYPHS = {
-    device: `<rect x="-13" y="-9" width="26" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M-16 10.5 H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
-    gateway: `<rect x="-13" y="-2" width="26" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M-6 -2 V-8 M6 -2 V-10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="-7" cy="3.5" r="1.4" fill="currentColor"/><circle cx="-2" cy="3.5" r="1.4" fill="currentColor"/>`,
-    proxy: `<path d="M-11 -6 L0 -12 L11 -6 L0 0 Z M-11 2 L0 8 L11 2 M-11 7 L0 13 L11 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>`,
-    nat: `<circle cx="0" cy="0" r="12" fill="none" stroke="currentColor" stroke-width="1.8"/><ellipse cx="0" cy="0" rx="5.5" ry="12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M-12 0 H12" stroke="currentColor" stroke-width="1.5"/>`,
-    tailscale: `<circle cx="-7" cy="-7" r="2.8" fill="currentColor"/><circle cx="7" cy="-7" r="2.8" fill="currentColor"/><circle cx="-7" cy="7" r="2.8" fill="currentColor"/><circle cx="7" cy="7" r="2.8" fill="currentColor"/><circle cx="0" cy="0" r="2.4" fill="currentColor" opacity="0.45"/><path d="M-4.2 -7 H4.2 M-7 -4.2 V4.2 M7 -4.2 V4.2 M-4.2 7 H4.2" stroke="currentColor" stroke-width="1.5" opacity="0.6"/>`,
-  };
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function esc(str) {
     return String(str == null ? "" : str)
@@ -74,7 +55,7 @@
     let out = "";
     for (const ch of s) {
       const w = visualUnits(ch);
-      if (used + w > maxUnits) return out.replace(/[（(\s·]+$/, "") + "…";
+      if (used + w > maxUnits) return out.replace(/[（(\s]+$/, "") + "…";
       out += ch;
       used += w;
     }
@@ -88,7 +69,7 @@
     el.textContent = msg;
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
   }
 
   async function copyText(text, label) {
@@ -105,7 +86,7 @@
         document.execCommand("copy");
         document.body.removeChild(ta);
       }
-      showToast(label || "已复制到剪贴板");
+      showToast(label || "已复制");
       return true;
     } catch (_) {
       showToast("复制失败，请手动复制");
@@ -113,14 +94,37 @@
     }
   }
 
-  // Sliding pill thumb updater for Apple segmented controls
-  function syncSegmentedThumb(groupEl) {
-    if (!groupEl) return;
-    const thumb = groupEl.querySelector(".seg-thumb");
-    const active = groupEl.querySelector(".seg-opt.active");
-    if (!thumb || !active) return;
-    thumb.style.width = `${active.offsetWidth}px`;
-    thumb.style.transform = `translateX(${active.offsetLeft - 2}px)`;
+  // Theme management + live canvas palette sync
+  let palette = {};
+  function refreshPalette() {
+    const dark = document.documentElement.getAttribute("data-theme") === "dark";
+    palette = dark
+      ? {
+          bg: "#101113",
+          grid: "rgba(236, 233, 226, 0.06)",
+          rule: "rgba(236, 233, 226, 0.16)",
+          ink: "#ECE9E2",
+          muted: "#6E6B64",
+          klein: "#3D7BFF",
+          pass: "#28C77A",
+          caution: "#F59E0B",
+          fault: "#F85149",
+          skip: "#5A5D64",
+        }
+      : {
+          bg: "#ECE8DF",
+          grid: "rgba(20, 20, 19, 0.055)",
+          rule: "rgba(20, 20, 19, 0.16)",
+          ink: "#141413",
+          muted: "#858178",
+          klein: "#0047FF",
+          pass: "#0B7A4B",
+          caution: "#C45500",
+          fault: "#D61F19",
+          skip: "#8C887E",
+        };
+    const btn = document.getElementById("btn-theme");
+    if (btn) btn.textContent = dark ? "亮底" : "暗底";
   }
 
   function initTheme() {
@@ -131,6 +135,8 @@
     } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
       document.documentElement.setAttribute("data-theme", "dark");
     }
+    refreshPalette();
+
     const btn = document.getElementById("btn-theme");
     if (btn) {
       btn.addEventListener("click", () => {
@@ -138,57 +144,22 @@
         const next = cur === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
         try { localStorage.setItem("tongle-theme", next); } catch (_) {}
+        refreshPalette();
       });
     }
   }
 
-  function initParallaxAndReveal() {
-    const stage = document.getElementById("hero-stage");
-    const wrap = document.getElementById("sculpture-wrap");
-    if (stage && wrap && window.matchMedia("(pointer: fine)").matches) {
-      stage.addEventListener("mousemove", (ev) => {
-        const rect = stage.getBoundingClientRect();
-        const nx = (ev.clientX - rect.left) / rect.width - 0.5;
-        const ny = (ev.clientY - rect.top) / rect.height - 0.5;
-        wrap.style.animationPlayState = "paused";
-        wrap.style.transform = `rotateY(${(nx * 10).toFixed(2)}deg) rotateX(${(-ny * 8).toFixed(2)}deg) translateY(-4px)`;
-      });
-      stage.addEventListener("mouseleave", () => {
-        wrap.style.transform = "";
-        wrap.style.animationPlayState = "running";
-      });
-    }
-
-    const targets = document.querySelectorAll(".reveal");
-    if ("IntersectionObserver" in window) {
-      const io = new IntersectionObserver((entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) {
-            e.target.classList.add("in");
-            io.unobserve(e.target);
-          }
-        }
-      }, { threshold: 0.06 });
-      targets.forEach((el) => io.observe(el));
-    } else {
-      targets.forEach((el) => el.classList.add("in"));
-    }
-  }
-
-  function setBusy(on, label) {
+  function setBusy(on, statusMsg) {
     state.busy = on;
-    document.body.classList.toggle("busy", on);
-    const radar = document.getElementById("radar-waves");
-    if (radar) radar.classList.toggle("active", on);
     ["btn-diagnose", "btn-peer-run", "btn-ts-ping", "btn-export-html"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = on;
     });
-    const diagLabel = document.getElementById("btn-diagnose-label");
-    if (diagLabel) diagLabel.textContent = on ? "正在体检…" : "重新体检";
-    if (label) {
+    const diagBtn = document.getElementById("btn-diagnose");
+    if (diagBtn) diagBtn.textContent = on ? "采样中…" : "重测一遍";
+    if (statusMsg) {
       const env = document.getElementById("meta-env");
-      if (env) env.textContent = label;
+      if (env) env.textContent = statusMsg;
     }
   }
 
@@ -228,14 +199,6 @@
     return "info";
   }
 
-  function formatTimeShort(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return "";
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  }
-
   function formatInlineCommands(text) {
     return esc(text).replace(/`([^`]+)`/g, (_, inner) => {
       return `<code class="inline-cmd" title="点击复制" data-copy="${inner}">${inner}</code>`;
@@ -248,13 +211,13 @@
     if (nl > 0) {
       const lead = raw.slice(0, nl).trim();
       const code = raw.slice(nl + 1).replace(/\s+$/, "");
-      const lang = code.trim().startsWith('"') ? "sing-box" : "Mihomo / Clash";
+      const lang = code.trim().startsWith('"') ? "sing-box 配置" : "Clash / Mihomo 配置";
       return `
         <div>${formatInlineCommands(lead)}</div>
-        <div class="mac-code">
-          <div class="mac-code-bar">
-            <div class="mac-dots"><i></i><i></i><i></i><span class="mac-code-lang mono">${esc(lang)}</span></div>
-            <button type="button" class="mac-copy-btn" data-copy="${esc(code)}">复制配置</button>
+        <div class="code-block">
+          <div class="code-bar mono">
+            <span>${esc(lang)}</span>
+            <button type="button" class="code-copy" data-copy="${esc(code)}">复制配置</button>
           </div>
           <pre><code>${esc(code)}</code></pre>
         </div>`;
@@ -262,418 +225,649 @@
     return `<div>${formatInlineCommands(raw)}</div>`;
   }
 
-  function deriveTelemetry(rep) {
+  // Build conversational human headline + 5-station signal model
+  function deriveModel(rep) {
     const map = collectAllFindings(rep);
+    const sum = computeSummary(rep);
     const osName = OS_LABELS[rep.os] || rep.os || "";
 
-    // 1. Device & uplink
-    let uplinkSev = "info";
-    let uplinkVal = "本机网卡";
-    let uplinkSub = `${osName} ${rep.arch || ""}`.trim();
-    let v6Sub = "";
+    // Human headline grounded in exact bottleneck
+    let headline = "通了。";
+    let lead = "网卡、路由和组网通道都没发现打架或拦截，多设备可以直接互联。";
 
     if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
-      uplinkSev = "fail";
-      uplinkVal = "未联网";
-      uplinkSub = map["netinfo.offline"] ? "无活跃网卡" : "无默认路由";
-    } else if (map["netinfo.online"]) {
-      uplinkSev = "ok";
-      const f = map["netinfo.online"][0];
-      const titleMatch = (f.title || "").match(/^已联网：出口网卡\s+(.+?)，网关\s+(.+)$/);
-      if (titleMatch) {
-        uplinkVal = titleMatch[1];
-        uplinkSub = `网关 ${titleMatch[2]}`;
-      } else {
-        uplinkVal = f.title.replace(/^已联网：出口网卡\s*/, "").split("，")[0];
-      }
-    } else if (map["netinfo.gateway_error"]) {
-      uplinkSev = "warn";
-      uplinkVal = "路由异常";
+      headline = "还没连上网。";
+      lead = "系统里没有可用的外网出口，请先连好校园 Wi-Fi 或插好网线并完成认证。";
+    } else if (map["proxy.ts_route_hijacked"]) {
+      headline = "代理把组网流量抢走了。";
+      lead = "发往 Tailscale 虚拟网的包正掉进代理 TUN 网卡里。把下面那段排除配置粘进代理软件就能通。";
+    } else if (map["peer.proxy_arp"] && map["peer.proxy_arp"][0].severity === "fail") {
+      headline = "同网段被学校网关拦了。";
+      lead = "校园网开启了网关 ARP 代答（设备隔离），局域网没法直接互连，请改走 Tailscale 组网地址。";
+    } else if (map["nat.udp_blocked"]) {
+      headline = "学校封了 UDP 出站。";
+      lead = "P2P 打洞包发不出去，设备之间只能走中继转发；如果宿舍有线网有 IPv6，插网线会快很多。";
+    } else if (sum.fail > 0) {
+      headline = `卡住了，有 ${sum.fail} 处阻塞。`;
+      lead = "已经定位到具体卡在哪一跳，照着下面标红条目的步骤改就行。";
+    } else if (map["nat.via_proxy"] && sum.warn === 1) {
+      headline = "能连，但代理开着。";
+      lead = "外网探测包正经过代理 TUN 网卡，暂时测不出学校真实的 NAT 类型；不过 Tailscale 虚拟通道已正常分流。";
+    } else if (map["tailscale.peer_relay_lan"]) {
+      headline = "同在学校，却绕了远路。";
+      lead = "两台设备明明在同一个校园网，流量却绕去远程中继了，多半是校园 Wi-Fi 隔离或防火墙挡了打洞包。";
+    } else if (sum.warn > 0) {
+      headline = `能用，有 ${sum.warn} 处小隐患。`;
+      lead = "基础连通没问题；如果感觉远程桌面延迟偏高或打洞不稳，可以核对下面的提醒项。";
     }
 
-    if (map["netinfo.ipv6_public"]) v6Sub = "IPv6 连通";
-    else if (map["netinfo.ipv6_unreachable"]) v6Sub = "IPv6 异常";
-    else if (map["netinfo.ipv6_none"]) v6Sub = "仅 IPv4";
+    // 5 stations along the signal bench
+    let s0 = { code: "01", name: "本机网卡", sub: `${osName} ${rep.arch || ""}`.trim(), sev: "info", section: "netinfo", summary: "读取本机出口网卡与 IPv6 状态" };
+    if (map["netinfo.no_default_route"] || map["netinfo.offline"]) {
+      s0.sev = "fail";
+      s0.name = "未联网";
+      s0.sub = "无默认出口";
+      s0.summary = "未检测到有效默认路由";
+    } else if (map["netinfo.online"]) {
+      s0.sev = "ok";
+      const f = map["netinfo.online"][0];
+      const m = (f.title || "").match(/^已联网：出口网卡\s+(.+?)，网关\s+(.+)$/);
+      s0.name = m ? truncateVisual(m[1], 14) : "已联网";
+      s0.sub = map["netinfo.ipv6_public"] ? "公网 IPv6 畅通" : map["netinfo.ipv6_unreachable"] ? "IPv6 不通外网" : "仅 IPv4";
+      s0.summary = f.title;
+    }
 
-    // 2. Gateway / L2
-    let gwSev = uplinkSev === "fail" ? "fail" : "ok";
-    let gwTitle = uplinkSev === "fail" ? "无网关" : "校园网关";
-    let gwSub = v6Sub || (uplinkSev === "fail" ? "请先接入网络" : "出口正常");
-    let gwSection = "netinfo";
-
+    let s1 = { code: "02", name: "校园网关", sub: "出口路由正常", sev: s0.sev === "fail" ? "fail" : "ok", section: "netinfo", summary: "校园网二层网关与同网段互通状态" };
+    if (map["netinfo.online"]) {
+      const m = (map["netinfo.online"][0].title || "").match(/网关\s+(.+)$/);
+      if (m) s1.sub = `网关 ${m[1]}`;
+    }
     if (map["peer.proxy_arp"]) {
       const f = map["peer.proxy_arp"][0];
-      gwSev = f.severity;
-      gwTitle = f.severity === "fail" ? "网关隔离" : "ARP 代答";
-      gwSub = f.severity === "fail" ? "Proxy ARP 拦截" : "部分端口可达";
-      gwSection = "peer";
+      s1.sev = f.severity;
+      s1.name = f.severity === "fail" ? "网关代答隔离" : "ARP 代答";
+      s1.sub = f.severity === "fail" ? "局域网被拦截" : "三层部分放行";
+      s1.section = "peer";
+      s1.summary = f.title;
     } else if (map["peer.l2_ok"]) {
-      gwSev = "ok";
-      gwTitle = "局域网互通";
-      gwSub = map["peer.port_open"] ? "端口开放直连" : map["peer.port_filtered"] ? "检查防火墙" : "二层可达";
-      gwSection = "peer";
+      s1.sev = "ok";
+      s1.name = "局域网直通";
+      s1.sub = map["peer.port_open"] ? "服务端口可达" : "二层未被隔离";
+      s1.section = "peer";
+      s1.summary = map["peer.l2_ok"][0].title;
     } else if (map["peer.arp_incomplete"]) {
-      gwSev = "fail";
-      gwTitle = "ARP 无回应";
-      gwSub = "离线或被隔离";
-      gwSection = "peer";
-    } else if (map["peer.route_via_tunnel"]) {
-      gwSev = "warn";
-      gwTitle = "局域网走代理";
-      gwSub = "建议绕过内网";
-      gwSection = "peer";
-    } else if (map["netinfo.cgnat_conflict"]) {
-      gwSev = "warn";
-      gwTitle = "网段冲突";
-      gwSub = "100.64 重叠";
+      s1.sev = "fail";
+      s1.name = "ARP 无应答";
+      s1.sub = "对端离线或隔离";
+      s1.section = "peer";
+      s1.summary = map["peer.arp_incomplete"][0].title;
     }
 
-    // 3. Proxy TUN
-    let proxySev = "ok";
-    let proxyTitle = "直通无代理";
-    let proxySub = "未开启 TUN 模式";
-    let tsArcSev = "ok";
-    let tsArcLabel = "";
-
+    let s2 = { code: "03", name: "代理分流", sub: "未开 TUN", sev: "ok", section: "proxy", summary: "检查 Clash / Mihomo / sing-box 是否抢占组网路由" };
+    let bypassArc = { active: false, sev: "ok", label: "" };
     if (map["proxy.ts_route_hijacked"]) {
-      proxySev = "fail";
-      proxyTitle = "代理劫持";
-      proxySub = "100.64/10 被抢走";
-      tsArcSev = "fail";
-      tsArcLabel = "100.64/10 虚拟通道被代理 TUN 劫持";
+      s2.sev = "fail";
+      s2.name = "TUN 劫持";
+      s2.sub = "100.64/10 被抢";
+      s2.summary = map["proxy.ts_route_hijacked"][0].title;
+      bypassArc = { active: true, sev: "fail", label: "100.64/10 被代理截获" };
     } else if (map["proxy.lan_captured"] || map["proxy.magicdns_fakeip"]) {
-      proxySev = "warn";
-      proxyTitle = map["proxy.magicdns_fakeip"] ? "Fake-IP 劫持" : "内网进代理";
-      proxySub = map["proxy.magicdns_fakeip"] ? "需加 +.ts.net" : "建议绕过局域网";
+      s2.sev = "warn";
+      s2.name = map["proxy.magicdns_fakeip"] ? "Fake-IP 污染" : "内网进代理";
+      s2.sub = "建议调整排除项";
+      s2.summary = (map["proxy.magicdns_fakeip"] || map["proxy.lan_captured"])[0].title;
     } else if (map["proxy.endpoint_via_tun"]) {
       const f = map["proxy.endpoint_via_tun"][0];
-      proxySev = f.severity;
-      proxyTitle = f.severity === "warn" ? "出口走代理" : "代理分流";
-      proxySub = f.severity === "warn" ? "默认路由走 TUN" : "正常绕过直连";
+      s2.sev = f.severity;
+      s2.name = f.severity === "warn" ? "出口走 TUN" : "拆分路由";
+      s2.sub = f.severity === "warn" ? "打洞包经过代理" : "组网已正常绕过";
+      s2.summary = f.title;
     } else if (map["proxy.tun_detected"]) {
-      const f = map["proxy.tun_detected"][0];
-      const tunName = f.title.replace(/^检测到开启了代理 TUN 网卡：/, "");
-      proxySev = "ok";
-      proxyTitle = `TUN · ${truncateVisual(tunName, 12)}`;
-      proxySub = map["proxy.ts_route_ok"] ? "分流正常" : "已识别虚拟网卡";
-    } else if (!map["proxy.no_tun"] && !map["proxy.ts_route_ok"]) {
-      proxySev = "skip";
-      proxyTitle = "未检测代理";
-      proxySub = "—";
+      const tun = map["proxy.tun_detected"][0].title.replace(/^检测到开启了代理 TUN 网卡：/, "");
+      s2.sev = "ok";
+      s2.name = truncateVisual(tun, 12);
+      s2.sub = map["proxy.ts_route_ok"] ? "组网流量已绕过" : "已开启代理 TUN";
+      s2.summary = map["proxy.tun_detected"][0].title;
+    }
+    if (map["proxy.ts_route_ok"] && bypassArc.sev !== "fail") {
+      bypassArc = { active: true, sev: "ok", label: "100.64/10 虚拟通道直通" };
     }
 
-    if (map["proxy.ts_route_ok"] && tsArcSev !== "fail") {
-      tsArcSev = "ok";
-      tsArcLabel = "Tailscale 100.64/10 虚拟通道直通";
-    }
-
-    // 4. NAT / UDP
-    let natSev = "skip";
-    let natTitle = "未检测 NAT";
-    let natSub = "—";
+    let s3 = { code: "04", name: "NAT 打洞", sub: "未探测", sev: "skip", section: "nat", summary: "探测校园网 UDP 出站与公网端口映射规律" };
     if (map["nat.no_nat"]) {
-      natSev = "ok";
-      natTitle = "公网无 NAT";
-      natSub = "直连条件极佳";
+      s3.sev = "ok"; s3.name = "公网无 NAT"; s3.sub = "直连极佳"; s3.summary = map["nat.no_nat"][0].title;
     } else if (map["nat.easy"]) {
-      natSev = "ok";
-      natTitle = "容易打洞";
-      const ev = (map["nat.easy"][0].evidence || [])[0];
-      natSub = ev ? ev.value : "端口映射稳定";
+      s3.sev = "ok"; s3.name = "容易打洞"; s3.sub = "端口映射固定"; s3.summary = map["nat.easy"][0].title;
     } else if (map["nat.hard"]) {
-      natSev = "warn";
-      natTitle = "对称型 NAT";
-      natSub = "较难打洞";
+      s3.sev = "warn"; s3.name = "对称型 NAT"; s3.sub = "打洞较难"; s3.summary = map["nat.hard"][0].title;
     } else if (map["nat.udp_blocked"]) {
-      natSev = "fail";
-      natTitle = "UDP 被封";
-      natSub = "无法 P2P 打洞";
+      s3.sev = "fail"; s3.name = "UDP 被封"; s3.sub = "只能走中继"; s3.summary = map["nat.udp_blocked"][0].title;
     } else if (map["nat.via_proxy"]) {
-      natSev = "warn";
-      natTitle = "代理跳过";
-      natSub = "关 TUN 测真实 NAT";
+      s3.sev = "warn"; s3.name = "代理已跳过"; s3.sub = "关 TUN 测真实值"; s3.summary = map["nat.via_proxy"][0].title;
     } else if (map["nat.single_server"]) {
-      natSev = "info";
-      natTitle = "UDP 畅通";
-      natSub = "仅单节点响应";
-    } else if (map["nat.dns_failed"]) {
-      natSev = "warn";
-      natTitle = "STUN 解析失败";
-      natSub = "请检查 DNS";
+      s3.sev = "info"; s3.name = "UDP 可通"; s3.sub = "单台服务器响应"; s3.summary = map["nat.single_server"][0].title;
     }
 
-    // 5. Tailscale
-    let tsSev = "skip";
-    let tsTitle = "未启用";
-    let tsSub = "未安装 Tailscale";
-    const directList = map["tailscale.peer_direct"] || [];
-    const relayList = (map["tailscale.peer_relay"] || []).concat(map["tailscale.peer_relay_lan"] || []);
-    const hasTS = Boolean(map["tailscale.self"]);
-
+    let s4 = { code: "05", name: "Tailscale", sub: "未安装", sev: "skip", section: "tailscale", summary: "组网对端直连、中继与延迟状态" };
+    const directs = map["tailscale.peer_direct"] || [];
+    const relays = (map["tailscale.peer_relay"] || []).concat(map["tailscale.peer_relay_lan"] || []);
     if (map["tailscale.not_running"]) {
-      tsSev = "warn";
-      tsTitle = "未运行";
-      tsSub = "请打开客户端";
-    } else if (hasTS) {
-      if (relayList.length > 0) {
-        tsSev = "warn";
-        tsTitle = `${directList.length} 直连 · ${relayList.length} 中继`;
-        tsSub = map["tailscale.peer_relay_lan"] ? "同网段绕中继" : "走 DERP 中继";
-      } else if (directList.length > 0) {
-        tsSev = "ok";
-        const rtt = findEvidence(directList[0], "rtt_ms");
-        tsTitle = `${directList.length} 台直连`;
-        tsSub = rtt ? `实测 ${rtt} ms` : "P2P 通道畅通";
+      s4.sev = "warn"; s4.name = "Tailscale 未开"; s4.sub = "请启动客户端"; s4.summary = map["tailscale.not_running"][0].title;
+    } else if (map["tailscale.self"]) {
+      if (relays.length > 0) {
+        s4.sev = "warn";
+        s4.name = `${directs.length} 直连 / ${relays.length} 中继`;
+        s4.sub = map["tailscale.peer_relay_lan"] ? "同校却绕中继" : "走 DERP 转发";
+        s4.summary = relays[0].title;
+      } else if (directs.length > 0) {
+        const rtt = findEvidence(directs[0], "rtt_ms");
+        s4.sev = "ok";
+        s4.name = `${directs.length} 台已直连`;
+        s4.sub = rtt ? `往返 ${rtt} ms` : "P2P 直连畅通";
+        s4.summary = directs[0].title;
       } else if (map["tailscale.health"]) {
-        tsSev = "warn";
-        tsTitle = "存在告警";
-        tsSub = "查看下方提示";
+        s4.sev = "warn"; s4.name = "客户端告警"; s4.sub = "查看健康提示"; s4.summary = map["tailscale.health"][0].title;
       } else if (map["tailscale.peer_idle"]) {
-        tsSev = "info";
-        tsTitle = "设备空闲";
-        tsSub = "点 Ping 实测";
+        s4.sev = "info"; s4.name = "在线空闲"; s4.sub = "可点测真实延迟"; s4.summary = map["tailscale.peer_idle"][0].title;
       } else {
-        tsSev = "info";
-        tsTitle = "已就绪";
-        tsSub = map["tailscale.peer_offline"] ? "对端均离线" : "无其他设备";
+        s4.sev = "info"; s4.name = "本机已就绪"; s4.sub = map["tailscale.peer_offline"] ? "对端当前离线" : "暂无其他设备"; s4.summary = map["tailscale.self"][0].title;
       }
     }
 
     return {
-      uplink: { glyph: "device", sev: uplinkSev, title: uplinkVal, sub: uplinkSub, section: "netinfo" },
-      gw: { glyph: "gateway", sev: gwSev, title: gwTitle, sub: gwSub, section: gwSection },
-      proxy: { glyph: "proxy", sev: proxySev, title: proxyTitle, sub: proxySub, section: "proxy" },
-      nat: { glyph: "nat", sev: natSev, title: natTitle, sub: natSub, section: "nat" },
-      ts: { glyph: "tailscale", sev: tsSev, title: tsTitle, sub: tsSub, section: "tailscale" },
-      tsArc: { show: hasTS || Boolean(map["proxy.ts_route_hijacked"]) || Boolean(map["proxy.ts_route_ok"]), sev: tsArcSev, label: tsArcLabel },
+      headline,
+      lead,
+      worst: worstSev(sum),
+      sum,
+      stations: [s0, s1, s2, s3, s4],
+      bypassArc,
     };
   }
 
-  function toneColor(sev) {
+  // =========================================================================
+  // 60fps Interactive HTML5 <canvas> Signal Oscilloscope & Topology Bench
+  // =========================================================================
+  const canvas = document.getElementById("signal-canvas");
+  const canvasWrap = document.getElementById("canvas-wrap");
+  const stationsLayer = document.getElementById("stations-layer");
+  let ctx2d = canvas ? canvas.getContext("2d") : null;
+  let cw = 0;
+  let ch = 0;
+  let stationCoords = [];
+
+  function sevHex(sev) {
     switch (sev) {
-      case "ok": return "var(--green)";
-      case "warn": return "var(--orange)";
-      case "fail": return "var(--red)";
-      case "info": return "var(--blue)";
-      default: return "var(--gray)";
+      case "ok": return palette.pass;
+      case "info": return palette.klein;
+      case "warn": return palette.caution;
+      case "fail": return palette.fault;
+      default: return palette.skip;
     }
   }
 
-  function toneSoft(sev) {
-    switch (sev) {
-      case "ok": return "var(--green-soft)";
-      case "warn": return "var(--orange-soft)";
-      case "fail": return "var(--red-soft)";
-      case "info": return "var(--blue-soft)";
-      default: return "var(--gray-soft)";
-    }
+  function layoutStage() {
+    if (!canvas || !canvasWrap || !ctx2d) return;
+    const rect = canvasWrap.getBoundingClientRect();
+    cw = Math.max(300, rect.width);
+    ch = Math.max(260, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const padX = Math.max(54, cw * 0.11);
+    const usableW = cw - padX * 2;
+    const baseY = Math.round(ch * 0.52);
+    stationCoords = [0, 1, 2, 3, 4].map((i) => ({
+      x: padX + (usableW * i) / 4,
+      y: baseY,
+    }));
+    positionStationPins();
   }
 
-  // Apple AirPort Utility-inspired Spatial Network Map with gliding light pearls
-  function renderSpatialMap(tel) {
-    const mount = document.getElementById("topology-mount");
-    if (!mount) return;
+  function renderStationPins() {
+    if (!stationsLayer || !state.telemetry) return;
+    stationsLayer.innerHTML = state.telemetry.stations.map((st, idx) => `
+      <button type="button" class="station-pin ${state.selectedIdx === idx ? "selected" : ""}" data-idx="${idx}">
+        <span class="pin-index">${esc(st.code)}</span>
+        <span class="pin-name">${esc(st.name)}</span>
+        <span class="pin-sub">${esc(st.sub)}</span>
+      </button>
+    `).join("");
 
-    const nodes = [tel.uplink, tel.gw, tel.proxy, tel.nat, tel.ts];
-    const xs = [104, 297, 490, 683, 876];
-    const cy = 114;
-    const r = 34;
-
-    let beams = "";
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const x1 = xs[i] + r + 8;
-      const x2 = xs[i + 1] - r - 8;
-      const worst = (nodes[i].sev === "fail" || nodes[i + 1].sev === "fail") ? "fail"
-        : (nodes[i].sev === "warn" || nodes[i + 1].sev === "warn") ? "warn"
-        : (nodes[i].sev === "skip" || nodes[i + 1].sev === "skip") ? "skip" : "ok";
-      const col = toneColor(worst);
-      const pid = `beam-${i}`;
-      beams += `<path id="${pid}" d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="var(--hairline-strong)" stroke-width="2" stroke-linecap="round"/>`;
-
-      if (worst === "fail") {
-        const mx = (x1 + x2) / 2;
-        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="4 5" opacity="0.7"/>`;
-        beams += `<circle cx="${mx}" cy="${cy}" r="9" fill="var(--surface)" stroke="${col}" stroke-width="1.6"/>
-          <path d="M${mx - 3} ${cy - 3} L${mx + 3} ${cy + 3} M${mx + 3} ${cy - 3} L${mx - 3} ${cy + 3}" stroke="${col}" stroke-width="1.7" stroke-linecap="round"/>`;
-      } else if (worst === "ok" || worst === "info") {
-        const begin = `${(i * 0.45).toFixed(2)}s`;
-        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" opacity="0.35"/>`;
-        beams += `<circle cx="-20" cy="-20" r="3.4" fill="${col}" opacity="0">
-          <animateMotion dur="2.2s" begin="${begin}" repeatCount="indefinite" path="M ${x1} ${cy} L ${x2} ${cy}"/>
-          <animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.12;0.88;1" dur="2.2s" begin="${begin}" repeatCount="indefinite"/>
-        </circle>`;
-      } else if (worst === "warn") {
-        beams += `<path d="M ${x1} ${cy} L ${x2} ${cy}" fill="none" stroke="${col}" stroke-width="2" class="ap-beam-dash" opacity="0.78"/>`;
-      }
-    }
-
-    let arc = "";
-    if (tel.tsArc.show && tel.tsArc.label) {
-      const col = toneColor(tel.tsArc.sev);
-      const soft = toneSoft(tel.tsArc.sev);
-      const arcPath = `M ${xs[0]} ${cy - r - 6} C ${xs[0]} 24, ${xs[4]} 24, ${xs[4]} ${cy - r - 6}`;
-      arc += `<path d="${arcPath}" fill="none" stroke="${col}" stroke-width="1.7" stroke-dasharray="${tel.tsArc.sev === "ok" ? "5 5" : "4 4"}" opacity="0.62"/>`;
-      if (tel.tsArc.sev === "ok") {
-        arc += `<circle cx="-20" cy="-20" r="3.5" fill="${col}" opacity="0">
-          <animateMotion dur="3.8s" repeatCount="indefinite" path="${arcPath}"/>
-          <animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.08;0.92;1" dur="3.8s" repeatCount="indefinite"/>
-        </circle>`;
-      }
-      arc += `
-        <rect x="358" y="18" width="264" height="26" rx="13" fill="var(--surface)"/>
-        <rect x="358" y="18" width="264" height="26" rx="13" fill="${soft}"/>
-        <text x="490" y="35" text-anchor="middle" fill="${col}" font-size="11.5" font-weight="600" font-family="var(--font-sans)">${esc(tel.tsArc.label)}</text>
-      `;
-    }
-
-    let medallions = "";
-    nodes.forEach((n, i) => {
-      const cx = xs[i];
-      const col = toneColor(n.sev);
-      const soft = toneSoft(n.sev);
-      medallions += `
-        <g class="ap-node" data-scroll="${esc(n.section)}" tabindex="0" role="button" aria-label="定位到 ${esc(n.title)}">
-          <g class="ap-squircle">
-            <rect x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" rx="20" fill="var(--surface)" stroke="${n.sev === "fail" || n.sev === "warn" ? col : "var(--hairline-strong)"}" stroke-width="${n.sev === "fail" || n.sev === "warn" ? "1.6" : "1.1"}"/>
-            <rect x="${cx - r + 5}" y="${cy - r + 5}" width="${r * 2 - 10}" height="${r * 2 - 10}" rx="15" fill="${soft}" opacity="0.65"/>
-            <g transform="translate(${cx}, ${cy})" style="color:${col}">${NODE_GLYPHS[n.glyph]}</g>
-            <circle cx="${cx + r - 6}" cy="${cy - r + 6}" r="5.5" fill="var(--surface)"/>
-            <circle cx="${cx + r - 6}" cy="${cy - r + 6}" r="3.6" fill="${col}"/>
-          </g>
-          <text x="${cx}" y="${cy + r + 24}" text-anchor="middle" fill="var(--text)" font-size="13.5" font-weight="600" font-family="var(--font-display)">${esc(truncateVisual(n.title, 18))}</text>
-          <text x="${cx}" y="${cy + r + 44}" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-family="var(--font-sans)">${esc(truncateVisual(n.sub, 20))}</text>
-        </g>`;
-    });
-
-    mount.innerHTML = `<svg class="airport-svg" viewBox="0 0 980 212" xmlns="http://www.w3.org/2000/svg">${arc}${beams}${medallions}</svg>`;
-
-    mount.querySelectorAll(".ap-node").forEach((el) => {
-      const jump = () => scrollToSection(el.getAttribute("data-scroll"));
-      el.addEventListener("click", jump);
-      el.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          jump();
-        }
+    stationsLayer.querySelectorAll(".station-pin").forEach((btn) => {
+      const idx = Number(btn.getAttribute("data-idx"));
+      btn.addEventListener("mouseenter", () => {
+        state.hoverIdx = idx;
+        updateFocusReadout(idx);
+      });
+      btn.addEventListener("mouseleave", () => {
+        state.hoverIdx = -1;
+        updateFocusReadout(state.selectedIdx);
+      });
+      btn.addEventListener("click", () => {
+        state.selectedIdx = idx;
+        stationsLayer.querySelectorAll(".station-pin").forEach((b, j) => b.classList.toggle("selected", j === idx));
+        updateFocusReadout(idx);
+        const st = state.telemetry.stations[idx];
+        if (st) scrollToChapter(st.section);
       });
     });
+    positionStationPins();
   }
 
-  function scrollToSection(checkID) {
+  function positionStationPins() {
+    if (!stationsLayer || stationCoords.length === 0) return;
+    const pins = stationsLayer.querySelectorAll(".station-pin");
+    pins.forEach((pin, idx) => {
+      const pt = stationCoords[idx];
+      if (!pt) return;
+      pin.style.left = `${pt.x}px`;
+      pin.style.top = `${pt.y + 22}px`;
+    });
+  }
+
+  function updateFocusReadout(idx) {
+    const nameEl = document.getElementById("focus-name");
+    const detailEl = document.getElementById("focus-detail");
+    if (!nameEl || !detailEl || !state.telemetry) return;
+    if (idx >= 0 && state.telemetry.stations[idx]) {
+      const st = state.telemetry.stations[idx];
+      nameEl.textContent = `${st.code} ${st.name}`;
+      detailEl.textContent = st.summary;
+    } else {
+      nameEl.textContent = state.busy ? "正在实时采样" : "信号拓扑总览";
+      detailEl.textContent = state.busy ? "正在并发探测本机各层路由与连通状态…" : "悬停查看单跳状态，点击任意站点定位右侧详情";
+    }
+  }
+
+  function drawCornerCross(x, y) {
+    ctx2d.beginPath();
+    ctx2d.moveTo(x - 5, y);
+    ctx2d.lineTo(x + 5, y);
+    ctx2d.moveTo(x, y - 5);
+    ctx2d.lineTo(x, y + 5);
+    ctx2d.stroke();
+  }
+
+  function drawStageFrame(ts) {
+    if (!ctx2d || cw === 0 || ch === 0) return;
+    const t = reducedMotion ? 0 : ts * 0.001;
+    ctx2d.clearRect(0, 0, cw, ch);
+
+    // 1. Subtle architectural registration marks + bottom ruler scale
+    ctx2d.strokeStyle = palette.rule;
+    ctx2d.lineWidth = 1;
+    const m = 20;
+    drawCornerCross(m, m);
+    drawCornerCross(cw - m, m);
+    drawCornerCross(m, ch - m);
+    drawCornerCross(cw - m, ch - m);
+
+    // Millimeter ruler ticks along bottom
+    ctx2d.beginPath();
+    for (let x = 28; x < cw - 28; x += 12) {
+      const tall = ((x - 28) / 12) % 5 === 0 ? 7 : 3.5;
+      ctx2d.moveTo(x, ch - 10);
+      ctx2d.lineTo(x, ch - 10 - tall);
+    }
+    ctx2d.stroke();
+
+    if (stationCoords.length < 5) return;
+    const baseY = stationCoords[0].y;
+
+    // Subtle horizontal datum axis
+    ctx2d.strokeStyle = palette.grid;
+    ctx2d.beginPath();
+    ctx2d.moveTo(0, baseY);
+    ctx2d.lineTo(cw, baseY);
+    ctx2d.stroke();
+
+    // Pointer Vernier hairlines when hovering canvas
+    if (state.pointer.active) {
+      ctx2d.strokeStyle = palette.grid;
+      ctx2d.beginPath();
+      ctx2d.moveTo(state.pointer.x, 0);
+      ctx2d.lineTo(state.pointer.x, ch);
+      ctx2d.stroke();
+    }
+
+    const tel = state.telemetry;
+    const stations = tel ? tel.stations : null;
+
+    // If busy / initial scanning: sweeping carrier radar wave across whole bench
+    if (state.busy || !stations) {
+      ctx2d.strokeStyle = palette.klein;
+      ctx2d.lineWidth = 1.8;
+      ctx2d.beginPath();
+      const xStart = stationCoords[0].x;
+      const xEnd = stationCoords[4].x;
+      for (let x = xStart; x <= xEnd; x += 3) {
+        const u = (x - xStart) / Math.max(1, xEnd - xStart);
+        const env = Math.sin(u * Math.PI);
+        const y = baseY + Math.sin(x * 0.045 - t * 6.5) * 18 * env;
+        if (x === xStart) ctx2d.moveTo(x, y);
+        else ctx2d.lineTo(x, y);
+      }
+      ctx2d.stroke();
+    } else {
+      // 2. Overhead parabolic 100.64/10 virtual channel arc (Station 0 -> Station 4)
+      if (tel.bypassArc && tel.bypassArc.active) {
+        const p0 = stationCoords[0];
+        const p4 = stationCoords[4];
+        const midX = (p0.x + p4.x) / 2;
+        const ctrlY = Math.max(36, baseY - Math.min(148, ch * 0.34));
+        const arcColor = tel.bypassArc.sev === "fail" ? palette.fault : palette.pass;
+
+        ctx2d.save();
+        ctx2d.strokeStyle = arcColor;
+        ctx2d.lineWidth = 1.5;
+        ctx2d.setLineDash(tel.bypassArc.sev === "fail" ? [4, 5] : [6, 5]);
+        if (!reducedMotion && tel.bypassArc.sev !== "fail") {
+          ctx2d.lineDashOffset = -t * 22;
+        }
+        ctx2d.globalAlpha = 0.72;
+        ctx2d.beginPath();
+        ctx2d.moveTo(p0.x, p0.y - 10);
+        ctx2d.quadraticCurveTo(midX, ctrlY, p4.x, p4.y - 10);
+        ctx2d.stroke();
+        ctx2d.restore();
+
+        // Gliding pulse along the quadratic bezier arc
+        if (!reducedMotion && tel.bypassArc.sev === "ok") {
+          const u = (t * 0.28) % 1;
+          const inv = 1 - u;
+          const px = inv * inv * p0.x + 2 * inv * u * midX + u * u * p4.x;
+          const py = inv * inv * (p0.y - 10) + 2 * inv * u * ctrlY + u * u * (p4.y - 10);
+          ctx2d.fillStyle = arcColor;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+
+        // Crisp architectural label at apex of quadratic curve (u = 0.5 -> y = 0.5*(p0.y-10) + 0.5*ctrlY)
+        const apexY = 0.5 * (p0.y - 10) + 0.5 * ctrlY;
+        ctx2d.font = `600 11.5px ${getComputedStyle(document.body).fontFamily}`;
+        const label = tel.bypassArc.label;
+        const tw = ctx2d.measureText(label).width;
+        ctx2d.fillStyle = palette.bg;
+        ctx2d.fillRect(midX - tw / 2 - 8, apexY - 11, tw + 16, 20);
+        ctx2d.fillStyle = arcColor;
+        ctx2d.textAlign = "center";
+        ctx2d.textBaseline = "middle";
+        ctx2d.fillText(label, midX, apexY);
+      }
+
+      // 3. Segment-by-segment physical carrier waves + traveling packets
+      for (let i = 0; i < 4; i++) {
+        const a = stationCoords[i];
+        const b = stationCoords[i + 1];
+        const sA = stations[i].sev;
+        const sB = stations[i + 1].sev;
+        const segSev = (sA === "fail" || sB === "fail") ? "fail"
+          : (sA === "warn" || sB === "warn") ? "warn"
+          : (sA === "skip" || sB === "skip") ? "skip" : "ok";
+
+        const col = segSev === "ok" ? palette.klein : sevHex(segSev);
+        const segLen = b.x - a.x;
+
+        // Subtle baseline guide
+        ctx2d.strokeStyle = palette.rule;
+        ctx2d.lineWidth = 1;
+        ctx2d.beginPath();
+        ctx2d.moveTo(a.x, a.y);
+        ctx2d.lineTo(b.x, b.y);
+        ctx2d.stroke();
+
+        if (segSev === "skip") {
+          ctx2d.save();
+          ctx2d.strokeStyle = palette.skip;
+          ctx2d.setLineDash([3, 5]);
+          ctx2d.beginPath();
+          ctx2d.moveTo(a.x + 10, a.y);
+          ctx2d.lineTo(b.x - 10, b.y);
+          ctx2d.stroke();
+          ctx2d.restore();
+          continue;
+        }
+
+        if (segSev === "fail") {
+          // Blocked segment: standing wave hits vertical barrier wall mid-segment and reflects
+          const wallX = a.x + segLen * 0.62;
+          ctx2d.strokeStyle = col;
+          ctx2d.lineWidth = 1.7;
+          ctx2d.beginPath();
+          for (let x = a.x + 8; x <= wallX; x += 2.5) {
+            const u = (x - a.x) / (wallX - a.x);
+            const standing = Math.sin(u * Math.PI * 3) * Math.cos(t * 7) * 11 * Math.sin(u * Math.PI);
+            const y = baseY + standing;
+            if (x === a.x + 8) ctx2d.moveTo(x, y);
+            else ctx2d.lineTo(x, y);
+          }
+          ctx2d.stroke();
+
+          // Hard interception barrier bar
+          ctx2d.lineWidth = 2;
+          ctx2d.beginPath();
+          ctx2d.moveTo(wallX, baseY - 15);
+          ctx2d.lineTo(wallX, baseY + 15);
+          ctx2d.stroke();
+          continue;
+        }
+
+        // Healthy ('ok') or Caution ('warn') live harmonic carrier wave
+        const ampBase = segSev === "warn" ? 7.5 : 10;
+        const freq = segSev === "warn" ? 0.085 : 0.055;
+        const speed = segSev === "warn" ? 3.2 : 5.2;
+
+        // Secondary ghost harmonic
+        ctx2d.strokeStyle = col;
+        ctx2d.globalAlpha = 0.24;
+        ctx2d.lineWidth = 1.2;
+        ctx2d.beginPath();
+        for (let x = a.x + 8; x <= b.x - 8; x += 3) {
+          const u = (x - a.x) / segLen;
+          const env = Math.sin(u * Math.PI);
+          const ptrBoost = state.pointer.active ? Math.max(0, 1 - Math.hypot(x - state.pointer.x, baseY - state.pointer.y) / 110) * 9 : 0;
+          const y = baseY + Math.sin(x * freq * 1.4 - t * speed * 0.7 + i) * (ampBase + ptrBoost) * env;
+          if (x === a.x + 8) ctx2d.moveTo(x, y);
+          else ctx2d.lineTo(x, y);
+        }
+        ctx2d.stroke();
+
+        // Primary coherent carrier wave
+        ctx2d.globalAlpha = 0.9;
+        ctx2d.lineWidth = 1.75;
+        ctx2d.save();
+        if (segSev === "warn") ctx2d.setLineDash([5, 4]);
+        ctx2d.beginPath();
+        for (let x = a.x + 8; x <= b.x - 8; x += 2.5) {
+          const u = (x - a.x) / segLen;
+          const env = Math.sin(u * Math.PI);
+          const ptrBoost = state.pointer.active ? Math.max(0, 1 - Math.hypot(x - state.pointer.x, baseY - state.pointer.y) / 110) * 11 : 0;
+          const y = baseY + Math.sin(x * freq - t * speed + i * 0.9) * (ampBase + ptrBoost) * env;
+          if (x === a.x + 8) ctx2d.moveTo(x, y);
+          else ctx2d.lineTo(x, y);
+        }
+        ctx2d.stroke();
+        ctx2d.restore();
+        ctx2d.globalAlpha = 1;
+
+        // Discrete traveling signal pulse riding along the carrier
+        if (!reducedMotion) {
+          const u = ((t * (segSev === "warn" ? 0.36 : 0.58)) + i * 0.23) % 1;
+          const px = a.x + 8 + u * (segLen - 16);
+          const env = Math.sin(u * Math.PI);
+          const py = baseY + Math.sin(px * freq - t * speed + i * 0.9) * ampBase * env;
+          ctx2d.fillStyle = col;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+      }
+    }
+
+    // 4. Station anchor nodes (architectural precision targets)
+    for (let i = 0; i < 5; i++) {
+      const pt = stationCoords[i];
+      const st = stations ? stations[i] : null;
+      const col = st ? (st.sev === "ok" && i === 0 ? palette.klein : sevHex(st.sev)) : palette.muted;
+      const active = i === state.hoverIdx || i === state.selectedIdx;
+
+      // Vertical tick stem to label
+      ctx2d.strokeStyle = palette.rule;
+      ctx2d.lineWidth = 1;
+      ctx2d.beginPath();
+      ctx2d.moveTo(pt.x, pt.y + 8);
+      ctx2d.lineTo(pt.x, pt.y + 20);
+      ctx2d.stroke();
+
+      if (active) {
+        ctx2d.strokeStyle = palette.klein;
+        ctx2d.lineWidth = 1.4;
+        ctx2d.beginPath();
+        ctx2d.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
+        ctx2d.stroke();
+      }
+
+      // Outer crisp ring
+      ctx2d.fillStyle = palette.bg;
+      ctx2d.strokeStyle = col;
+      ctx2d.lineWidth = 2;
+      ctx2d.beginPath();
+      ctx2d.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
+      ctx2d.fill();
+      ctx2d.stroke();
+
+      // Inner solid core
+      ctx2d.fillStyle = col;
+      ctx2d.beginPath();
+      ctx2d.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx2d.fill();
+    }
+
+    if (!reducedMotion) {
+      requestAnimationFrame(drawStageFrame);
+    }
+  }
+
+  function initStageEvents() {
+    if (!canvas || !canvasWrap) return;
+    const ro = "ResizeObserver" in window ? new ResizeObserver(() => {
+      layoutStage();
+      if (reducedMotion) drawStageFrame(0);
+    }) : null;
+    if (ro) ro.observe(canvasWrap);
+    window.addEventListener("resize", layoutStage);
+
+    canvas.addEventListener("mousemove", (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      state.pointer.x = ev.clientX - rect.left;
+      state.pointer.y = ev.clientY - rect.top;
+      state.pointer.active = true;
+
+      // Snap hover if near a station node
+      let near = -1;
+      for (let i = 0; i < stationCoords.length; i++) {
+        if (Math.hypot(state.pointer.x - stationCoords[i].x, state.pointer.y - stationCoords[i].y) < 28) {
+          near = i;
+          break;
+        }
+      }
+      if (near !== state.hoverIdx) {
+        state.hoverIdx = near;
+        canvas.style.cursor = near >= 0 ? "pointer" : "crosshair";
+        updateFocusReadout(near >= 0 ? near : state.selectedIdx);
+      }
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      state.pointer.active = false;
+      state.hoverIdx = -1;
+      updateFocusReadout(state.selectedIdx);
+    });
+
+    canvas.addEventListener("click", () => {
+      if (state.hoverIdx >= 0 && state.telemetry) {
+        state.selectedIdx = state.hoverIdx;
+        if (stationsLayer) {
+          stationsLayer.querySelectorAll(".station-pin").forEach((b, j) => b.classList.toggle("selected", j === state.selectedIdx));
+        }
+        updateFocusReadout(state.selectedIdx);
+        scrollToChapter(state.telemetry.stations[state.selectedIdx].section);
+      }
+    });
+
+    layoutStage();
+    requestAnimationFrame(drawStageFrame);
+  }
+
+  function scrollToChapter(checkID) {
     if (!checkID) return;
-    const card = document.querySelector(`.group-card[data-check-id="${CSS.escape(checkID)}"]`);
-    if (!card) {
-      showToast("当前报告中暂无该分项");
+    const el = document.querySelector(`.chapter[data-check-id="${CSS.escape(checkID)}"]`);
+    if (!el) {
+      showToast("当前筛选下未显示该章节");
       return;
     }
-    card.scrollIntoView({ behavior: "smooth", block: "center" });
-    card.classList.remove("flash");
-    void card.offsetWidth;
-    card.classList.add("flash");
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
   }
 
+  // =========================================================================
+  // Right-Pane Editorial Ledger Rendering
+  // =========================================================================
   function renderReport(rep) {
     if (!rep) return;
     state.report = rep;
-    const sum = computeSummary(rep);
-    const worst = worstSev(sum);
+    const model = deriveModel(rep);
+    state.telemetry = model;
+
     const totalMs = (rep.sections || []).reduce((acc, s) => acc + (s.elapsed_ms || 0), 0);
     const osName = OS_LABELS[rep.os] || rep.os || "";
 
     const verEl = document.getElementById("meta-version");
-    if (verEl) verEl.textContent = rep.version || boot.version || "";
+    if (verEl) verEl.textContent = rep.version || boot.version || "v0.1";
 
     const envEl = document.getElementById("meta-env");
     if (envEl) {
-      const t = formatTimeShort(rep.started_at);
-      envEl.textContent = `${osName} ${rep.arch || ""}${t ? ` · ${t}` : ""}`.trim();
+      envEl.textContent = `${osName} ${rep.arch || ""}  /  耗时 ${totalMs} ms`;
     }
 
-    const pillText = document.getElementById("status-pill-text");
-    if (pillText) {
-      pillText.textContent = state.mode === "live"
-        ? (state.redact ? "脱敏保护已开启 · 仅本机运行" : "本机原值视图 · 仅本机运行")
-        : (state.redact ? "离线交互报告 · 已脱敏" : "离线交互报告 · 未脱敏");
+    const stageMeta = document.getElementById("stage-meta");
+    if (stageMeta) {
+      stageMeta.textContent = `${model.sum.ok} 正常  ${model.sum.warn} 提醒  ${model.sum.fail} 阻塞`;
     }
 
-    const staticPrivacy = document.getElementById("static-privacy-badge");
-    if (staticPrivacy) {
-      staticPrivacy.className = `privacy-chip static-only ${state.redact ? "redacted" : "raw"}`;
-      staticPrivacy.textContent = state.redact ? "已脱敏" : "未脱敏";
+    const staticFlag = document.getElementById("static-flag");
+    if (staticFlag) {
+      staticFlag.textContent = state.redact ? "离线脱敏报告" : "离线原值报告";
     }
 
     const footerSchema = document.getElementById("footer-schema");
-    if (footerSchema) footerSchema.textContent = `${rep.version || ""} · schema v${rep.schema_version || 1}`.trim();
+    if (footerSchema) footerSchema.textContent = `schema v${rep.schema_version || 1}`;
 
-    // Hero copy & aura
-    const hero = document.getElementById("hero");
-    if (hero) hero.setAttribute("data-worst", worst);
+    const vb = document.getElementById("verdict-block");
+    if (vb) vb.setAttribute("data-worst", model.worst);
 
     const titleEl = document.getElementById("verdict-title");
     const descEl = document.getElementById("verdict-desc");
-    if (sum.fail > 0) {
-      titleEl.textContent = `发现 ${sum.fail} 项连接阻塞`;
-      descEl.textContent = `已为你定位到根因，另有 ${sum.warn} 项提醒、${sum.ok} 项正常。按下方步骤处理即可恢复。`;
-    } else if (sum.warn > 0) {
-      titleEl.textContent = `基础连通可用，有 ${sum.warn} 项提醒`;
-      descEl.textContent = `共通过 ${sum.ok} 项核心检测。如果远程桌面偏卡或打洞不顺，可优先核对提醒项。`;
-    } else {
-      titleEl.textContent = `网络畅通，${sum.ok} 项核心正常`;
-      descEl.textContent = `未发现代理抢占路由、校园网阻塞或 UDP 封锁，多设备互联条件良好。`;
-    }
+    if (titleEl) titleEl.textContent = model.headline;
+    if (descEl) descEl.textContent = model.lead;
 
-    // Apple product-spec inline callout strip
-    const specsEl = document.getElementById("hero-specs");
-    if (specsEl) {
-      const items = [
-        { val: String(sum.ok), lbl: "项正常", tone: "tone-ok", filter: "ok" },
-      ];
-      if (sum.warn > 0) items.push({ val: String(sum.warn), lbl: "项提醒", tone: "tone-warn", filter: "attention" });
-      if (sum.fail > 0) items.push({ val: String(sum.fail), lbl: "项阻塞", tone: "tone-fail", filter: "attention" });
-      items.push({ val: `${totalMs} ms`, lbl: "体检耗时", tone: "", filter: "all" });
-
-      specsEl.innerHTML = items.map((it, idx) => `
-        ${idx > 0 ? `<span class="spec-sep" aria-hidden="true"></span>` : ""}
-        <div class="spec-item" data-jump-filter="${it.filter}">
-          <span class="spec-val mono ${it.tone}">${esc(it.val)}</span>
-          <span class="spec-lbl">${esc(it.lbl)}</span>
-        </div>`).join("");
-
-      specsEl.querySelectorAll(".spec-item").forEach((el) => {
-        el.addEventListener("click", () => {
-          const targetFilter = el.getAttribute("data-jump-filter");
-          if (targetFilter) applyFilter(targetFilter);
-          const sec = document.querySelector(".details-header");
-          if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-      });
-    }
-
-    // Apple Watch-style health ring
-    const scoredTotal = Math.max(1, sum.ok + sum.warn + sum.fail);
-    const ratio = sum.ok / scoredTotal;
-    const circumference = 2 * Math.PI * 16;
-    const ring = document.getElementById("ring-progress");
-    const scoreEl = document.getElementById("health-score");
-    const capEl = document.getElementById("health-caption");
-    if (ring) {
-      ring.style.stroke = toneColor(worst);
-      ring.style.strokeDashoffset = String(circumference * (1 - Math.max(0.08, ratio)));
-    }
-    if (scoreEl) scoreEl.textContent = `${sum.ok} / ${scoredTotal}`;
-    if (capEl) capEl.textContent = sum.fail > 0 ? "存在阻塞" : sum.warn > 0 ? "基本可用" : "全部通畅";
-
-    const tel = deriveTelemetry(rep);
-    renderSpatialMap(tel);
-    renderSections(rep);
+    renderStationPins();
+    updateFocusReadout(state.selectedIdx);
+    renderChapters(rep);
+    if (reducedMotion) drawStageFrame(0);
   }
 
-  function renderSections(rep) {
+  function renderChapters(rep) {
     const stack = document.getElementById("sections-stack");
     if (!stack) return;
     const sections = rep.sections || [];
     if (sections.length === 0) {
-      stack.innerHTML = `<div class="glass-card empty-card">暂无诊断数据</div>`;
+      stack.innerHTML = `<div class="empty-note">暂无诊断记录。</div>`;
       return;
     }
 
@@ -681,47 +875,40 @@
     let count = 0;
 
     for (const sec of sections) {
-      const findings = (sec.findings || []).filter((f) => {
+      const list = (sec.findings || []).filter((f) => {
         if (state.filter === "attention") return f.severity === "fail" || f.severity === "warn";
         if (state.filter === "ok") return f.severity === "ok";
         return true;
       });
-      if (findings.length === 0) continue;
-      count += findings.length;
+      if (list.length === 0) continue;
+      count += list.length;
 
-      const rows = findings.map((f) => {
-        const sv = SEV_ICON[f.severity] || SEV_ICON.info;
+      const entriesHTML = list.map((f) => {
+        const mk = MARKS[f.severity] || MARKS.info;
         const fixHTML = Array.isArray(f.fix) && f.fix.length > 0
-          ? `<div class="fix-panel">
-               <div class="fix-title">建议操作</div>
-               <ol class="fix-steps">${f.fix.map((step) => `<li>${renderFixStep(step)}</li>`).join("")}</ol>
+          ? `<div class="fix-sheet">
+               <div class="fix-heading">处理步骤</div>
+               <ol class="fix-ol">${f.fix.map((s) => `<li>${renderFixStep(s)}</li>`).join("")}</ol>
              </div>`
           : "";
         const evHTML = Array.isArray(f.evidence) && f.evidence.length > 0
-          ? `<div class="ev-wrap ${state.evidenceExpanded ? "open" : ""}">
-               <button type="button" class="ev-trigger" aria-expanded="${state.evidenceExpanded}">
-                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                 <span>技术依据（${f.evidence.length} 项）</span>
-               </button>
-               <div class="ev-body">
-                 <div class="ev-inner">
-                   <div class="ev-grid mono">
-                     ${f.evidence.map((e) => `<div class="ev-row"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
-                   </div>
-                 </div>
+          ? `<div class="ev-drawer ${state.evidenceExpanded ? "open" : ""}">
+               <button type="button" class="ev-btn" aria-expanded="${state.evidenceExpanded}">${state.evidenceExpanded ? "[-]" : "[+]"} 原始依据 (${f.evidence.length})</button>
+               <div class="ev-table mono">
+                 ${f.evidence.map((e) => `<div class="ev-line"><span class="ev-k">${esc(e.key)}</span><span class="ev-v">${esc(e.value)}</span></div>`).join("")}
                </div>
              </div>`
           : "";
 
         return `
-          <article class="finding-item">
-            <span class="finding-medallion ${sv.tone}" aria-hidden="true">${sv.svg}</span>
-            <div class="finding-body">
-              <div class="finding-head">
-                <div class="finding-title">${esc(f.title)}</div>
-                <span class="finding-rule mono">${esc(f.id)}</span>
+          <article class="entry" data-sev="${esc(f.severity)}">
+            <span class="entry-mark ${mk.cls}" aria-hidden="true">${mk.ch}</span>
+            <div class="entry-main">
+              <div class="entry-head">
+                <div class="entry-title">${esc(f.title)}</div>
+                <span class="entry-id mono">${esc(f.id)}</span>
               </div>
-              ${f.detail ? `<p class="finding-detail">${formatInlineCommands(f.detail)}</p>` : ""}
+              ${f.detail ? `<p class="entry-detail">${formatInlineCommands(f.detail)}</p>` : ""}
               ${fixHTML}
               ${evHTML}
             </div>
@@ -729,58 +916,43 @@
       }).join("");
 
       html += `
-        <section class="group-card" data-check-id="${esc(sec.check_id)}">
-          <header class="group-head">
-            <div class="group-head-left">
-              <span class="group-title">${esc(sec.title)}</span>
-            </div>
-            <span class="group-time mono">${sec.elapsed_ms || 0} ms</span>
+        <section class="chapter" data-check-id="${esc(sec.check_id)}">
+          <header class="chapter-head">
+            <h2 class="chapter-title">${esc(sec.title)}</h2>
+            <span class="chapter-ms mono">${sec.elapsed_ms || 0} ms</span>
           </header>
-          <div>${rows}</div>
+          <div>${entriesHTML}</div>
         </section>`;
     }
 
     if (count === 0) {
-      stack.innerHTML = `<div class="glass-card empty-card">当前筛选条件下没有匹配的诊断项，切回「全部」可查看完整结果。</div>`;
+      stack.innerHTML = `<div class="empty-note">当前筛选条件下没有对应条目，切回「全部条目」可查看完整结果。</div>`;
       return;
     }
 
     stack.innerHTML = html;
 
-    // Smooth accordion toggles
-    stack.querySelectorAll(".ev-trigger").forEach((btn) => {
+    stack.querySelectorAll(".ev-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const wrap = btn.closest(".ev-wrap");
-        if (!wrap) return;
-        const open = wrap.classList.toggle("open");
+        const drawer = btn.closest(".ev-drawer");
+        if (!drawer) return;
+        const open = drawer.classList.toggle("open");
         btn.setAttribute("aria-expanded", String(open));
+        btn.textContent = btn.textContent.replace(/^\[\+\]|^\[-\]/, open ? "[-]" : "[+]");
       });
     });
 
-    // Copy buttons
     stack.querySelectorAll("[data-copy]").forEach((el) => {
       el.addEventListener("click", async () => {
         const text = el.getAttribute("data-copy") || "";
         const ok = await copyText(text, "已复制到剪贴板");
-        if (ok && el.classList.contains("mac-copy-btn")) {
-          const old = el.textContent;
+        if (ok && el.classList.contains("code-copy")) {
+          const prev = el.textContent;
           el.textContent = "已复制";
-          setTimeout(() => { el.textContent = old; }, 1600);
+          setTimeout(() => { el.textContent = prev; }, 1500);
         }
       });
     });
-  }
-
-  function applyFilter(nextFilter) {
-    state.filter = nextFilter || "all";
-    const group = document.getElementById("filter-pills");
-    if (group) {
-      group.querySelectorAll(".seg-opt").forEach((b) => {
-        b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
-      });
-      syncSegmentedThumb(group);
-    }
-    if (state.report) renderSections(state.report);
   }
 
   function mergeSectionReport(singleRep) {
@@ -802,7 +974,7 @@
     };
     merged.summary = computeSummary(merged);
     renderReport(merged);
-    setTimeout(() => scrollToSection(incoming.check_id), 90);
+    setTimeout(() => scrollToChapter(incoming.check_id), 80);
   }
 
   async function apiPost(path, payload) {
@@ -827,22 +999,24 @@
 
   async function runDiagnose() {
     if (state.mode !== "live" || state.busy) return;
-    setBusy(true, "正在体检…");
+    setBusy(true, "正在采样各层网络状态…");
+    updateFocusReadout(-1);
     try {
       const res = await apiPost("/api/diagnose", { redact: state.redact });
       const rep = await res.json();
       renderReport(rep);
-      showToast(state.redact ? "体检完成（已脱敏）" : "体检完成（本机原值）");
+      showToast(state.redact ? "重测完成（已隐藏敏感信息）" : "重测完成（本机原值）");
     } catch (err) {
-      showToast(err.message || "体检执行失败");
+      showToast(err.message || "诊断请求失败");
       if (!state.report) {
         const t = document.getElementById("verdict-title");
         const d = document.getElementById("verdict-desc");
-        if (t) t.textContent = "未能完成本次体检";
-        if (d) d.textContent = err.message || "请确认本机 tongle 服务正在运行。";
+        if (t) t.textContent = "连接本地服务失败。";
+        if (d) d.textContent = err.message || "请确认终端里的 tongle ui 仍在运行。";
       }
     } finally {
       setBusy(false);
+      updateFocusReadout(state.selectedIdx);
     }
   }
 
@@ -856,7 +1030,7 @@
 
     const target = (ipInput ? ipInput.value : "").trim();
     if (!target) {
-      if (errEl) errEl.textContent = "请输入对方设备的局域网 IP 地址。";
+      if (errEl) errEl.textContent = "请先填入对方设备的局域网 IP。";
       return;
     }
     const portsRaw = (portsInput ? portsInput.value : "").trim();
@@ -866,42 +1040,46 @@
         if (!tok) continue;
         const n = Number(tok);
         if (!Number.isInteger(n) || n < 1 || n > 65535) {
-          if (errEl) errEl.textContent = `端口「${tok}」无效，请输入 1–65535 的数字，用逗号分隔。`;
+          if (errEl) errEl.textContent = `端口「${tok}」超出 1–65535 范围。`;
           return;
         }
         ports.push(n);
       }
     }
 
-    setBusy(true, "正在探测同网段设备…");
+    setBusy(true, "正在探测同网段隔离状态…");
     try {
       const res = await apiPost("/api/peer", { target, ports, redact: state.redact });
       const rep = await res.json();
+      state.selectedIdx = 1;
       mergeSectionReport(rep);
-      showToast("设备隔离探测完成");
+      showToast("同网段探测完成");
     } catch (err) {
       if (errEl) errEl.textContent = err.message || "探测失败";
     } finally {
       setBusy(false);
+      updateFocusReadout(state.selectedIdx);
     }
   }
 
   async function runTSPing() {
     if (state.mode !== "live" || state.busy) return;
     const stEl = document.getElementById("ts-ping-status");
-    if (stEl) stEl.textContent = "正在实测打洞与往返延迟…";
+    if (stEl) stEl.textContent = "正在向在线设备发包实测往返延迟…";
     setBusy(true, "正在执行 Tailscale Ping…");
     try {
       const res = await apiPost("/api/tailscale", { ping: true, redact: state.redact });
       const rep = await res.json();
+      state.selectedIdx = 4;
       mergeSectionReport(rep);
-      if (stEl) stEl.textContent = `最近实测 ${formatTimeShort(rep.started_at)}`;
+      if (stEl) stEl.textContent = "已完成在线设备真实延迟采样";
       showToast("延迟实测完成");
     } catch (err) {
       if (stEl) stEl.textContent = err.message || "实测失败";
       showToast(err.message || "实测失败");
     } finally {
       setBusy(false);
+      updateFocusReadout(state.selectedIdx);
     }
   }
 
@@ -918,7 +1096,7 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast("已导出离线交互报告");
+      showToast("已导出单文件网页报告");
     } catch (err) {
       showToast(err.message || "导出失败");
     }
@@ -939,33 +1117,29 @@
       });
     }
 
-    const redactGroup = document.getElementById("redact-toggle");
-    if (redactGroup) {
+    const redactBtn = document.getElementById("btn-redact");
+    if (redactBtn) {
       const sync = () => {
-        redactGroup.querySelectorAll(".seg-opt").forEach((b) => {
-          b.classList.toggle("active", (b.getAttribute("data-redact") === "true") === state.redact);
-        });
-        syncSegmentedThumb(redactGroup);
+        redactBtn.setAttribute("aria-pressed", String(state.redact));
+        redactBtn.textContent = state.redact ? "已隐藏敏感信息" : "显示本机原值";
       };
-      requestAnimationFrame(sync);
-      window.addEventListener("resize", () => syncSegmentedThumb(redactGroup));
-      redactGroup.querySelectorAll(".seg-opt").forEach((b) => {
-        b.addEventListener("click", () => {
-          const next = b.getAttribute("data-redact") === "true";
-          if (next === state.redact || state.busy) return;
-          state.redact = next;
-          sync();
-          runDiagnose();
-        });
+      sync();
+      redactBtn.addEventListener("click", () => {
+        if (state.busy) return;
+        state.redact = !state.redact;
+        sync();
+        runDiagnose();
       });
     }
 
-    const filterGroup = document.getElementById("filter-pills");
-    if (filterGroup) {
-      requestAnimationFrame(() => syncSegmentedThumb(filterGroup));
-      window.addEventListener("resize", () => syncSegmentedThumb(filterGroup));
-      filterGroup.querySelectorAll(".seg-opt").forEach((pill) => {
-        pill.addEventListener("click", () => applyFilter(pill.getAttribute("data-filter") || "all"));
+    const tabs = document.getElementById("filter-tabs");
+    if (tabs) {
+      tabs.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.filter = btn.getAttribute("data-filter") || "all";
+          tabs.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          if (state.report) renderChapters(state.report);
+        });
       });
     }
 
@@ -973,11 +1147,14 @@
     if (evBtn) {
       evBtn.addEventListener("click", () => {
         state.evidenceExpanded = !state.evidenceExpanded;
-        evBtn.textContent = state.evidenceExpanded ? "收起技术依据" : "展开技术依据";
-        document.querySelectorAll(".ev-wrap").forEach((w) => {
-          w.classList.toggle("open", state.evidenceExpanded);
-          const btn = w.querySelector(".ev-trigger");
-          if (btn) btn.setAttribute("aria-expanded", String(state.evidenceExpanded));
+        evBtn.textContent = state.evidenceExpanded ? "收起原始依据" : "展开原始依据";
+        document.querySelectorAll(".ev-drawer").forEach((d) => {
+          d.classList.toggle("open", state.evidenceExpanded);
+          const b = d.querySelector(".ev-btn");
+          if (b) {
+            b.setAttribute("aria-expanded", String(state.evidenceExpanded));
+            b.textContent = b.textContent.replace(/^\[\+\]|^\[-\]/, state.evidenceExpanded ? "[-]" : "[+]");
+          }
         });
       });
     }
@@ -990,7 +1167,7 @@
   }
 
   initTheme();
-  initParallaxAndReveal();
+  initStageEvents();
   wireControls();
 
   if (state.mode === "static" && state.report) {

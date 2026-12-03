@@ -43,15 +43,11 @@ func TestWriteHTMLStandaloneAndXSSSafe(t *testing.T) {
 	if !strings.HasPrefix(html, "<!DOCTYPE html>") {
 		t.Error("输出的 HTML 缺少 DOCTYPE")
 	}
-	for _, marker := range []string{"/*__TONGLE_STYLE__*/", "/*__TONGLE_BOOTSTRAP__*/", "/*__TONGLE_HERO_LIGHT__*/", "/*__TONGLE_HERO_DARK__*/"} {
+	for _, marker := range []string{"/*__TONGLE_STYLE__*/", "/*__TONGLE_BOOTSTRAP__*/"} {
 		if strings.Contains(html, marker) {
 			t.Errorf("HTML 中残留未替换占位符 %q", marker)
 		}
 	}
-	if !strings.Contains(html, "data:image/webp;base64,") {
-		t.Error("HTML 缺少内嵌 WebP 主视觉图")
-	}
-	// 恶意 </script> 必须被转义为 \u003c/script\u003e
 	if strings.Contains(html, "网关代答</script>") {
 		t.Fatal("未对嵌入脚本的 </script> 进行安全转义，存在 XSS 风险")
 	}
