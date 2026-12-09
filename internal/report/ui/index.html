@@ -9,10 +9,18 @@
   <style>/*__TONGLE_STYLE__*/</style>
 </head>
 <body>
+  <!-- 全局固定极光场：为所有磨砂玻璃面板提供可折射的色彩光源 -->
+  <div class="aurora-field" aria-hidden="true">
+    <div class="aurora-orb orb-cobalt"></div>
+    <div class="aurora-orb orb-violet"></div>
+    <div class="aurora-orb orb-cyan"></div>
+    <div class="aurora-orb orb-ember"></div>
+  </div>
+
   <!-- 滚动羽化遮罩带 -->
   <div class="scroll-veil" id="scroll-veil" aria-hidden="true"></div>
 
-  <!-- 顶部悬浮黑曜石胶囊主控栏 -->
+  <!-- 顶部悬浮棱镜玻璃胶囊主控栏 -->
   <header class="capsule-dock" role="banner">
     <nav class="capsule-nav" aria-label="全局控制栏">
       <a class="brand-lockup" href="#stage-top">
@@ -39,7 +47,7 @@
   </header>
 
   <main id="stage-top">
-    <!-- 第一幕：无轨迹深空流星尾画布 × 精加工蓝宝石玻璃边框等轴测舱 -->
+    <!-- 第一幕：无轨迹深空流星尾画布 × 磨砂蓝宝石玻璃等轴测舱（折射深空底色） -->
     <section class="hero-stage" aria-label="五层网络链路与深空信号场">
       <canvas id="meteor-canvas" aria-hidden="true"></canvas>
 
@@ -107,7 +115,7 @@
       </div>
     </section>
 
-    <!-- 第二幕：零间距四色极性遥测通栏 -->
+    <!-- 第二幕：零间距四色极性玻璃透镜遥测通栏（每格折射底下的极光） -->
     <section class="polarity-strip" aria-label="L1 至 L5 关键层实时状态通栏">
       <button type="button" class="pol-cell pol-cobalt" data-jump="netinfo" data-layer-ref="0">
         <span class="pol-label mono" id="pol-lbl-uplink">L1–L2 · 出口与校园网关</span>
@@ -138,7 +146,7 @@
       </button>
     </section>
 
-    <!-- 第三幕：统一建筑质感的独立仪器实测台 × 画册跨栏式诊断卷宗（彻底告别文档侧边栏） -->
+    <!-- 第三幕：极光场上的玻璃仪器实测台 × 画册跨栏式玻璃诊断卷宗 -->
     <section class="studio-bay" id="ledger-anchor">
       <div class="bay-shell">
         <!-- 3A：通栏双舱仪器实测台（仅实时模式可见） -->
