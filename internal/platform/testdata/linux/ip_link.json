@@ -1,0 +1,92 @@
+[
+  {
+    "ifindex": 1,
+    "ifname": "lo",
+    "flags": ["LOOPBACK", "UP", "LOWER_UP"],
+    "mtu": 65536,
+    "operstate": "UNKNOWN",
+    "link_type": "loopback",
+    "address": "00:00:00:00:00:00"
+  },
+  {
+    "ifindex": 2,
+    "ifname": "eth0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "address": "02:00:5e:10:00:10"
+  },
+  {
+    "ifindex": 3,
+    "ifname": "wlp2s0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "address": "02:00:5e:10:00:11"
+  },
+  {
+    "ifindex": 4,
+    "ifname": "enp0s3",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "address": "02:00:5e:10:00:12"
+  },
+  {
+    "ifindex": 5,
+    "ifname": "wg0",
+    "flags": ["POINTOPOINT", "NOARP", "UP", "LOWER_UP"],
+    "mtu": 1420,
+    "operstate": "UNKNOWN",
+    "link_type": "none",
+    "linkinfo": {"info_kind": "wireguard"}
+  },
+  {
+    "ifindex": 6,
+    "ifname": "tun0",
+    "flags": ["POINTOPOINT", "NOARP", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UNKNOWN",
+    "link_type": "none",
+    "linkinfo": {"info_kind": "tun", "info_data": {"type": "tun"}}
+  },
+  {
+    "ifindex": 7,
+    "ifname": "veth1234",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "linkinfo": {"info_kind": "veth"}
+  },
+  {
+    "ifindex": 8,
+    "ifname": "virbr0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "linkinfo": {"info_kind": "bridge"}
+  },
+  {
+    "ifindex": 9,
+    "ifname": "docker0",
+    "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
+    "mtu": 1500,
+    "operstate": "UP",
+    "link_type": "ether",
+    "linkinfo": {"info_kind": "bridge"}
+  },
+  {
+    "ifindex": 10,
+    "ifname": "sit0",
+    "flags": ["POINTOPOINT", "NOARP", "UP", "LOWER_UP"],
+    "mtu": 1480,
+    "operstate": "UNKNOWN",
+    "link_type": "sit",
+    "linkinfo": {"info_kind": "sit"}
+  }
+]

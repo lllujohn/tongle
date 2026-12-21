@@ -1,0 +1,31 @@
+[
+  {
+    "dst": "0.0.0.0/1",
+    "dev": "utun1024",
+    "protocol": "static",
+    "scope": "link",
+    "metric": 100
+  },
+  {
+    "dst": "128.0.0.0/1",
+    "dev": "utun1024",
+    "protocol": "static",
+    "scope": "link",
+    "metric": 100
+  },
+  {
+    "dst": "10.20.0.0/22",
+    "dev": "eth0",
+    "protocol": "kernel",
+    "scope": "link",
+    "prefsrc": "10.20.1.10",
+    "metric": 100
+  },
+  {
+    "dst": "100.64.0.0/10",
+    "dev": "tailscale0",
+    "protocol": "static",
+    "scope": "link",
+    "metric": 100
+  }
+]

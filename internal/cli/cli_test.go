@@ -57,6 +57,9 @@ func testDeps(stdout, stderr *bytes.Buffer, diagFindings, peerFindings []finding
 		tsCheck: func(tailscale.Config) engine.Check {
 			return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.not_installed", finding.Skip, "未安装")}}
 		},
+		streamCheck: func() engine.Check {
+			return fakeCheck{id: "stream", title: "远控与串流宿主", findings: []finding.Finding{finding.New("stream.client_mode", finding.Info, "本机当前未开启远控宿主服务")}}
+		},
 		redactBytes: func(b []byte, extraHosts []string) []byte {
 			return redact.New().WithTrustedHostnames(extraHosts...).Bytes(b)
 		},
@@ -150,6 +153,60 @@ func TestPeerFriendlyErrors(t *testing.T) {
 		if !strings.Contains(errBuf.String(), tc.want) {
 			t.Errorf("peer %q 错误提示应包含 %q，实际：%q", tc.arg, tc.want, errBuf.String())
 		}
+	}
+}
+
+func TestPeerProfilePassthroughAndValidation(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	var got peer.Config
+	deps.peerCheck = func(cfg peer.Config) engine.Check {
+		got = cfg
+		return fakeCheck{id: "peer", title: "设备隔离检测"}
+	}
+
+	code := execute([]string{"peer", "10.20.3.88", "--profile", "moonlight"}, deps)
+	if code != ExitOK {
+		t.Fatalf("合法 --profile 退出码应为 %d，得到 %d（stderr=%s）", ExitOK, code, errBuf.String())
+	}
+	if got.Profile != "moonlight" {
+		t.Errorf("peer.Config.Profile 应透传 %q，实际 %q", "moonlight", got.Profile)
+	}
+	if got.Target.String() != "10.20.3.88" {
+		t.Errorf("peer.Config.Target 应为 10.20.3.88，实际 %s", got.Target)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	code = execute([]string{"peer", "10.20.3.88", "--profile", "invalid"}, deps)
+	if code != ExitError {
+		t.Fatalf("非法 --profile 退出码应为 ExitError(%d)，得到 %d", ExitError, code)
+	}
+	if !strings.Contains(errBuf.String(), "未知的预设") {
+		t.Errorf("非法 --profile 应提示可选预设，实际 stderr：%q", errBuf.String())
+	}
+}
+
+func TestStreamCommand(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	code := execute([]string{"stream"}, deps)
+	if code != ExitOK {
+		t.Fatalf("stream 退出码应为 %d，得到 %d（stderr=%s）", ExitOK, code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "远控与串流宿主") {
+		t.Errorf("stream 报告应包含检查项标题，实际输出：%q", out.String())
+	}
+
+	// 测试构造的 runtimeDeps 未注入 streamCheck 时必须安全回退到 stream.New()，不能 panic。
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	deps.streamCheck = nil
+	code = execute([]string{"stream"}, deps)
+	if code != ExitOK {
+		t.Fatalf("streamCheck 为 nil 时回退执行失败：code=%d stderr=%s", code, errBuf.String())
 	}
 }
 

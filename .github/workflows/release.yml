@@ -67,10 +67,23 @@ jobs:
             rm -rf "$stage"
           }
 
+          build_linux() {
+            local arch="$1"
+            local stage="stage_linux_${arch}"
+            local archive="tongle_${VERSION}_linux_${arch}.tar.gz"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$stage/tongle" ./cmd/tongle
+            cp README.md LICENSE "$stage/"
+            tar -czf "release_dist/$archive" -C "$stage" tongle README.md LICENSE
+            rm -rf "$stage"
+          }
+
           build_macos arm64
           build_macos amd64
           build_windows amd64
           build_windows arm64
+          build_linux amd64
+          build_linux arm64
 
           (cd release_dist && sha256sum tongle_* > checksums.txt)
           ls -lh release_dist
@@ -89,9 +102,11 @@ jobs:
             | Windows ARM（骁龙芯片） | `tongle_${{ github.ref_name }}_windows_arm64.zip` | 解压后直接**双击 `tongle.exe`**，自动打开浏览器诊断台 |
             | Mac（M1 / M2 / M3 / M4 芯片） | `tongle_${{ github.ref_name }}_macos_arm64.tar.gz` | 推荐终端一行安装，或解压后打开 `启动通了.command` |
             | Mac（Intel 芯片） | `tongle_${{ github.ref_name }}_macos_amd64.tar.gz` | 推荐终端一行安装，或解压后打开 `启动通了.command` |
+            | Linux x86_64（实验室服务器 / 飞牛 NAS） | `tongle_${{ github.ref_name }}_linux_amd64.tar.gz` | 解压后运行 `./tongle ui`，或使用下方一行安装 |
+            | Linux ARM64（SteamOS / 树莓派） | `tongle_${{ github.ref_name }}_linux_arm64.tar.gz` | 解压后运行 `./tongle ui`，或使用下方一行安装 |
 
             ### 终端一行安装并启动（自动识别芯片 + SHA256 校验）
-            - **macOS**：
+            - **macOS / Linux**：
               ```bash
               curl -fsSL https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.sh | sh -s -- --ui
               ```

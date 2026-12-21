@@ -1,0 +1,25 @@
+[
+  {
+    "dst": "10.20.0.9",
+    "dev": "eth0",
+    "lladdr": "02:00:5e:10:00:01",
+    "state": ["REACHABLE"]
+  },
+  {
+    "dst": "10.20.0.10",
+    "dev": "eth0",
+    "state": ["INCOMPLETE"]
+  },
+  {
+    "dst": "10.20.0.11",
+    "dev": "eth0",
+    "lladdr": "02:00:5e:10:00:02",
+    "state": ["STALE"]
+  },
+  {
+    "dst": "10.20.0.12",
+    "dev": "eth0",
+    "lladdr": "02:00:5e:10:00:03",
+    "state": ["PERMANENT"]
+  }
+]

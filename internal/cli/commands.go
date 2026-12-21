@@ -13,6 +13,7 @@ import (
 
 	"github.com/lllujohn/tongle/internal/checks/peer"
 	"github.com/lllujohn/tongle/internal/checks/proxy"
+	"github.com/lllujohn/tongle/internal/checks/stream"
 	"github.com/lllujohn/tongle/internal/checks/tailscale"
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/version"
@@ -36,22 +37,30 @@ func newDiagnoseCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command 
 
 func newPeerCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var ports []int
+	var profile string
 	cmd := &cobra.Command{
 		Use:   "peer <对方IP>",
 		Short: "判断你和同一网络里的另一台设备是不是被隔离了",
 		Example: `  tongle peer 10.20.3.88
-  tongle peer 192.168.1.23 --ports 3389,22`,
+  tongle peer 192.168.1.23 --ports 3389,22
+  tongle peer 10.20.3.88 --profile moonlight`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ip, err := parsePeerTarget(args[0])
 			if err != nil {
 				return err
 			}
-			*exit = run(cmd, g, deps, "peer", []engine.Check{deps.peerCheck(peer.Config{Target: ip, Ports: ports})})
+			if profile != "" {
+				if _, _, err := peer.ResolveProfilePorts(profile); err != nil {
+					return err
+				}
+			}
+			*exit = run(cmd, g, deps, "peer", []engine.Check{deps.peerCheck(peer.Config{Target: ip, Ports: ports, Profile: profile})})
 			return nil
 		},
 	}
 	cmd.Flags().IntSliceVar(&ports, "ports", nil, "要探测的 TCP 端口（默认 3389,22,445,5900）")
+	cmd.Flags().StringVarP(&profile, "profile", "p", "", "远控/串流协议预设：moonlight, rdp, rustdesk, parsec, ssh")
 	return cmd
 }
 
@@ -110,6 +119,22 @@ func newTailscaleCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command
 	}
 	cmd.Flags().BoolVar(&ping, "ping", false, "逐台 ping 一次，得到真实的连接方式和延迟（更准但更慢）")
 	return cmd
+}
+
+func newStreamCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stream",
+		Short: "检查本机远控与串流宿主服务（Sunshine / RDP / VNC）就绪度与暴露风险",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var check engine.Check = stream.New()
+			if deps.streamCheck != nil {
+				check = deps.streamCheck()
+			}
+			*exit = run(cmd, g, deps, "stream", []engine.Check{check})
+			return nil
+		},
+	}
 }
 
 func newUICmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {

@@ -1,4 +1,4 @@
-//go:build !darwin && !windows
+//go:build !darwin && !windows && !linux
 
 package platform
 
@@ -10,7 +10,7 @@ import (
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
-// 其他系统（主要是 Linux，方便开发者在服务器上编译和跑测试）。
+// 其他系统（FreeBSD 等非 macOS/Windows/Linux 平台）。
 // v0.1 不正式支持，只提供网卡列表。
 type other struct{ exec sysexec.Runner }
 

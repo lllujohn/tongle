@@ -20,6 +20,7 @@ import (
 	"github.com/lllujohn/tongle/internal/checks/netinfo"
 	"github.com/lllujohn/tongle/internal/checks/peer"
 	"github.com/lllujohn/tongle/internal/checks/proxy"
+	"github.com/lllujohn/tongle/internal/checks/stream"
 	"github.com/lllujohn/tongle/internal/checks/tailscale"
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/finding"
@@ -54,6 +55,7 @@ type runtimeDeps struct {
 	peerCheck      func(cfg peer.Config) engine.Check
 	proxyCheck     func(cfg proxy.Config) engine.Check
 	tsCheck        func(cfg tailscale.Config) engine.Check
+	streamCheck    func() engine.Check
 	redactBytes    func(b []byte, extraHosts []string) []byte
 }
 
@@ -78,11 +80,13 @@ func defaultDeps() runtimeDeps {
 				nat.New(nat.Config{Servers: stunServers}),
 				proxy.New(proxy.Config{}),
 				tailscale.New(tailscale.Config{}),
+				stream.New(),
 			}
 		},
-		peerCheck:  func(cfg peer.Config) engine.Check { return peer.New(cfg) },
-		proxyCheck: func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
-		tsCheck:    func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
+		peerCheck:   func(cfg peer.Config) engine.Check { return peer.New(cfg) },
+		proxyCheck:  func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
+		tsCheck:     func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
+		streamCheck: func() engine.Check { return stream.New() },
 		redactBytes: func(b []byte, extraHosts []string) []byte {
 			return redactor.WithTrustedHostnames(extraHosts...).Bytes(b)
 		},
@@ -132,7 +136,7 @@ func execute(args []string, deps runtimeDeps) int {
 func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tongle",
-		Short: "通了：大学生多设备互联体检工具",
+		Short: "通了：多设备远控与串流直连跨层诊断工具",
 		Long: `通了（tongle）帮你搞清楚：宿舍里的几台设备为什么连不上、该怎么办。
 
 默认只读，不修改任何系统设置，不收集任何数据。
@@ -167,6 +171,7 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 		newPeerCmd(g, exit, deps),
 		newProxyCheckCmd(g, exit, deps),
 		newTailscaleCmd(g, exit, deps),
+		newStreamCmd(g, exit, deps),
 		newUICmd(g, exit, deps),
 		newVersionCmd(),
 	)

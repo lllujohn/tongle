@@ -56,6 +56,22 @@ type ProxyTUN struct {
 	Reason string
 }
 
+// ExtraMeshCheck 记录一次针对 EasyTier / ZeroTier / WireGuard 虚拟子网的路由探针。
+// 字段全部导出，方便 Analyze 在完全离线的情况下做纯函数测试。
+type ExtraMeshCheck struct {
+	MeshName string // "EasyTier" / "ZeroTier" / "WireGuard"
+	Iface    platform.Interface
+	Prefix   netip.Prefix // 如 10.144.144.0/24 或 192.168.192.0/24
+	Probe    RouteCheck   // RouteTo(同子网相邻探针 IP) 的结果
+}
+
+// MeshPeerProbe 是对组网虚拟子网内相邻地址的一次路由探针结果。
+// 与 RouteCheck 同义，保留这个更直观的名字供调用方/测试使用。
+type MeshPeerProbe = RouteCheck
+
+// MeshIfaceInfo 描述一块被识别出的组网网卡及其虚拟子网。
+type MeshIfaceInfo = ExtraMeshCheck
+
 // Facts 是 Analyze 需要的全部事实。
 type Facts struct {
 	Ifaces          []platform.Interface
@@ -74,6 +90,7 @@ type Facts struct {
 	MagicDNSName    string
 	MagicDNSAddrs   []netip.Addr
 	UserTargets     []netip.Addr
+	ExtraMeshChecks []ExtraMeshCheck
 }
 
 var splitRoutePrefixes = map[netip.Prefix]bool{
@@ -101,6 +118,18 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	f.Default4, f.Default4Err = env.Platform.DefaultRoute(ctx, platform.IPv4)
 	f.Table4, f.Table4Err = env.Platform.RouteTable(ctx, platform.IPv4)
 	f.ProxyTUNs = detectProxyTUNs(f.Ifaces, f.Table4)
+
+	// 准备 EasyTier / ZeroTier / WireGuard 虚拟子网探针。每个子网最多一个探针，
+	// 结果按下标写回，保证并发安全且输出顺序完全确定。
+	meshPlans := planMeshProbes(f.Ifaces, f.ProxyTUNs)
+	f.ExtraMeshChecks = make([]ExtraMeshCheck, len(meshPlans))
+	for i, mp := range meshPlans {
+		f.ExtraMeshChecks[i] = ExtraMeshCheck{
+			MeshName: mp.meshName,
+			Iface:    mp.iface,
+			Prefix:   mp.prefix,
+		}
+	}
 
 	for _, it := range f.Ifaces {
 		if it.Up && platform.IsTailscale(it) {
@@ -207,6 +236,13 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 			lanCheck = &RouteCheck{Target: lanTarget, Route: rt, Err: rerr}
 		})
 	}
+	for i, mp := range meshPlans {
+		i, mp := i, mp
+		runTask(func() {
+			rt, rerr := env.Platform.RouteTo(ctx, mp.target)
+			f.ExtraMeshChecks[i].Probe = RouteCheck{Target: mp.target, Route: rt, Err: rerr}
+		})
+	}
 	wg.Wait()
 
 	f.MagicDNSAddrs = magicDNSAddrs
@@ -253,11 +289,18 @@ func Analyze(f Facts) []finding.Finding {
 			}
 			return rt.Iface, true
 		}
+		// Tailscale / ZeroTier / EasyTier / WireGuard 是合法组网网卡，
+		// 不能因为它们也是 Tunnel 类型就当成代理 TUN。
+		if it, ok := platform.FindInterface(f.Ifaces, rt.Iface); ok {
+			if _, isMesh := classifyMeshIface(it); isMesh {
+				return "", false
+			}
+		}
 		if rt.Gateway.IsValid() && netx.Classify(rt.Gateway) == netx.ClassFakeIP {
 			return rt.Iface, true
 		}
 		if it, ok := platform.FindInterface(f.Ifaces, rt.Iface); ok {
-			if it.Kind == platform.KindTunnel && !platform.IsTailscale(it) {
+			if it.Kind == platform.KindTunnel {
 				return it.Label(), true
 			}
 		}
@@ -283,7 +326,7 @@ func Analyze(f Facts) []finding.Finding {
 	}
 
 	// 2. 未运行 Tailscale 且未指定目标的情况
-	if !f.HasTailscale && len(f.UserTargets) == 0 {
+	if !f.HasTailscale && len(f.UserTargets) == 0 && len(f.ExtraMeshChecks) == 0 {
 		if len(f.ProxyTUNs) == 0 {
 			out = append(out, finding.New("proxy.no_tun", finding.OK, "没有检测到开启 TUN 模式的代理软件，不会抢占组网路由"))
 		}
@@ -317,6 +360,16 @@ func Analyze(f Facts) []finding.Finding {
 				if _, yes := isProxyIface(chk.Route); yes {
 					anyUnknownTUN = true
 					break
+				}
+			}
+		}
+		if !anyUnknownTUN {
+			for _, mc := range f.ExtraMeshChecks {
+				if mc.Probe.Err == nil {
+					if _, yes := isProxyIface(mc.Probe.Route); yes {
+						anyUnknownTUN = true
+						break
+					}
 				}
 			}
 		}
@@ -367,6 +420,56 @@ func Analyze(f Facts) []finding.Finding {
 			fnd = fnd.WithEvidence("ts_route."+okc.Target.String(), okc.Route.Iface)
 		}
 		out = append(out, fnd)
+	}
+
+	// 3.5 EasyTier / ZeroTier / WireGuard 虚拟网路由检查
+	var meshHijacked []ExtraMeshCheck
+	var meshOK []ExtraMeshCheck
+	for _, mc := range f.ExtraMeshChecks {
+		if mc.Probe.Err != nil {
+			continue
+		}
+		if _, yes := isProxyIface(mc.Probe.Route); yes {
+			meshHijacked = append(meshHijacked, mc)
+			continue
+		}
+		if mc.Probe.Route.Iface == mc.Iface.Name {
+			meshOK = append(meshOK, mc)
+		}
+	}
+	if len(meshHijacked) > 0 {
+		var excludePrefixes []string
+		for _, mc := range meshHijacked {
+			excludePrefixes = append(excludePrefixes, mc.Prefix.Masked().String())
+		}
+		if f.HasTailscale {
+			// 同时在线时把 Tailscale 的网段一并带上，避免用户复制后还要再改一次。
+			excludePrefixes = append(excludePrefixes, "100.64.0.0/10", "fd7a:115c:a1e0::/48")
+		}
+		fix := dynamicMeshRouteExcludeFix(excludePrefixes)
+		for _, mc := range meshHijacked {
+			pLabel, _ := isProxyIface(mc.Probe.Route)
+			if pLabel == "" {
+				pLabel = mc.Probe.Route.Iface
+			}
+			out = append(out, finding.New("proxy.mesh_route_hijacked", finding.Fail,
+				fmt.Sprintf("代理软件（%s）抢走了 %s 的组网流量（%s）", pLabel, mc.MeshName, mc.Prefix.Masked())).
+				WithDetail("发往 %s 虚拟网地址 %s 的数据包实际走了 %s，而不是 %s 组网网卡（命中路由 %s），导致组网设备互访或串流断连。",
+					mc.MeshName, mc.Probe.Target, pLabel, mc.MeshName, nonZeroPrefix(mc.Probe.Route.Dst)).
+				WithFix(fix...).
+				WithEvidence("mesh", mc.MeshName).
+				WithEvidence("subnet", mc.Prefix.Masked().String()).
+				WithEvidence("route_iface", mc.Probe.Route.Iface).
+				WithEvidence("probe", mc.Probe.Target.String()))
+		}
+	}
+	for _, mc := range meshOK {
+		out = append(out, finding.New("proxy.mesh_route_ok", finding.OK,
+			fmt.Sprintf("%s 虚拟网流量（%s）正常走组网网卡，未被代理抢占", mc.MeshName, mc.Prefix.Masked())).
+			WithEvidence("mesh", mc.MeshName).
+			WithEvidence("subnet", mc.Prefix.Masked().String()).
+			WithEvidence("route_iface", mc.Probe.Route.Iface).
+			WithEvidence("probe", mc.Probe.Target.String()))
 	}
 
 	// 4. 外层打洞公网端点是否走代理 TUN（区分默认路由真走 TUN vs 仅拆分路由）
@@ -571,14 +674,25 @@ func detectProxyTUNs(ifaces []platform.Interface, table4 []platform.Route) []Pro
 
 	var out []ProxyTUN
 	for _, it := range ifaces {
-		if !it.Up || platform.IsTailscale(it) {
+		if !it.Up {
 			continue
 		}
-		if it.Kind != platform.KindTunnel && !platform.IsFakeIPTUN(it) {
+		_, isMesh := classifyMeshIface(it)
+		isFake := platform.IsFakeIPTUN(it)
+		// 合法的组网网卡（Tailscale / ZeroTier / EasyTier / WireGuard）只有
+		// 在带 fake-ip 或确实承载了 >=2 条全局拆分路由时才当代理 TUN。
+		// 正常的点对点组网子网不会命中。
+		if isMesh && !isFake && splitCount[it.Name] < 2 {
 			continue
+		}
+		if it.Kind != platform.KindTunnel && !isFake {
+			// 组网网卡即便系统没把它标成 tunnel，拆分路由特征也足以识别。
+			if !isMesh || splitCount[it.Name] < 2 {
+				continue
+			}
 		}
 		var reasons []string
-		if platform.IsFakeIPTUN(it) {
+		if isFake {
 			reasons = append(reasons, "带有代理 fake-ip 网段 198.18.0.0/15")
 		}
 		ln := strings.ToLower(it.Name + " " + it.DisplayName)

@@ -1,8 +1,8 @@
 # 通了（tongle）
 
-> **“同连校园网，为什么 Mac / iPad 就是连不上 Windows 远程桌面？”**
+> **“同连校园网，为什么 Mac / iPad 就是连不上 Windows 远程桌面？为什么 Moonlight 能配对、一开串流就黑屏？”**
 >
-> **通了（`tongle`）** 是一款专为高校多设备互联打造的**单文件零依赖网络诊断台**（支持 macOS 与 Windows）。打开即用，一站集成五层链路体检、同网段隔离实测、代理分流冲突定位与 Tailscale 延迟测速，直接给出排查结论与可复制配置。
+> **通了（`tongle`）** 是**多设备远控与串流直连的跨层冲突裁判**：从物理网卡、网关、代理 TUN、组网虚拟网卡一路判到本机远控 / 串流宿主，覆盖校园网、合租内网、办公 / 酒店 Wi-Fi、掌机 / 平板异地串流等真实场景，原生支持 **Windows + macOS + Linux**。单文件零依赖，打开即用，直接给出排查结论与可复制处方。
 
 ---
 
@@ -24,23 +24,33 @@
   ```
 - **或手动下载**：前往 [Releases](https://github.com/lllujohn/tongle/releases) 下载对应芯片压缩包，解压后打开其中的 **`启动通了.command`**。
 
+### Linux（实验室服务器 / 飞牛 NAS / SteamOS，一行安装）
+- **一键安装并启动**（自动识别 x86_64 / ARM64，自动校验 SHA256）：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.sh | sh -s -- --ui
+  ```
+- **或手动下载**：Release 中的 `tongle_*_linux_amd64.tar.gz` / `tongle_*_linux_arm64.tar.gz` 解压后运行 `./tongle ui`。
+
 ---
 
 ## 打开页面后做什么？
 
-1. **自动完成全链路体检**：打开浏览器后自动在 1 秒内并发扫描 **L1 网卡出口与公网 IPv6 → L2 校园网关 → L3 代理 TUN 分流 → L4 NAT 穿透锥体 → L5 Tailscale 组网**，首页直接给出结论（支持顶部一键切换中文 / English、暗底 / 亮底）。
+1. **自动完成跨层体检**：打开浏览器后自动在 1 秒内并发扫描 **L1 网卡出口与公网 IPv6 → L2 校园 / 内网网关 → L3 代理 TUN 分流 → L4 NAT 穿透锥体 → L5 Tailscale / EasyTier / ZeroTier / WireGuard 组网 → L6 本机远控与串流宿主**，首页直接给出结论（支持顶部一键切换中文 / English、暗底 / 亮底）。
 2. **同一界面按需实测与修复**：
-   - 想验证宿舍/实验室两台设备是否被隔离？在实测台填入对方局域网 IP 点 **「测这台」**。
+   - 想验证宿舍 / 实验室两台设备是否被隔离？在实测台填入对方局域网 IP 点 **「测这台」**，并用 **一键协议预设** 选择 Moonlight / RDP / RustDesk / Parsec / SSH，自动换算端口组。
    - 想确认 Tailscale 是直连还是绕香港中继？点 **「发包实测延迟」**。
-   - 发现 Clash / Mihomo / sing-box 接管了 `100.64.0.0/10`？直接点 **「复制配置」** 粘贴即可。
-3. **一键脱敏分享求助**：默认开启隐私脱敏（自动隐藏 IP、MAC、主机名），可一键 **「导出网页」**（生成单文件离线报告）或 **「复制 JSON」** 发到论坛/Issue 求助。
+   - 发现 Clash / Mihomo / sing-box 接管了 `100.64.0.0/10` 或 ZeroTier / EasyTier 网段？直接点 **「复制配置」** 粘贴即可。
+   - 想知道这台电脑能不能当串流主机？页面会列出 Sunshine / Apollo、RDP、VNC、RustDesk 的就绪度与暴露风险。
+3. **一键脱敏分享求助**：默认开启隐私脱敏（自动隐藏 IP、MAC、主机名），可一键 **「导出网页」**（生成单文件离线报告）或 **「复制 JSON」** 发到论坛 / Issue 求助。
 
 ---
 
-## 它解决哪些校园网高频问题？
+## 它解决哪些高频问题？
 
-- **同网段设备隔离（Proxy ARP）**：连着同一个校园 Wi-Fi 却连不上，自动比对对端 MAC 与网关 MAC，一秒识别网关代答拦截。
-- **代理 TUN 与组网冲突**：查内核真实路由表，识别 Clash / Mihomo / sing-box 的拆分路由是否吞掉了 Tailscale 虚拟网段，并生成可复制排除配置。
+- **同网段设备 / 串流主机被隔离（Proxy ARP）**：连着同一个校园 Wi-Fi 却连不上，自动比对对端 MAC 与网关 MAC，一秒识别网关代答拦截。
+- **多组网与代理 TUN 冲突**：查内核真实路由表，识别 Clash / Mihomo / sing-box 是否吞掉了 Tailscale、EasyTier、ZeroTier、WireGuard 的虚拟网段，并给出动态排除处方（`route-exclude-address` / `IP-CIDR,DIRECT`）。
+- **串流场景预设与半通状态**：`--profile moonlight|rdp|rustdesk|parsec|ssh` 直达对应端口组；当 Sunshine 配对端口通、48010 串流会话端口不通时，直接指出“能配对、一开就黑屏”的根因。
+- **本机远控 / 串流宿主自检**：`tongle stream` 只读探测 Sunshine / Apollo、RDP、VNC、RustDesk、SSH 就绪度，提示是否已有组网虚拟网卡保护，避免在校园网 / 公共 Wi-Fi 直接暴露 3389。
 - **真假直连与 NAT 穿透判断**：多台公共 STUN 实测 UDP 出站与锥体类型，并结合 `tailscale status` / `--ping` 揪出“同校却绕远路中继”的瓶颈。
 - **公网 IPv6 真连通验证**：区分“仅分配了地址但出不去”与“公网 IPv6 真实可直连”。
 
@@ -48,7 +58,7 @@
 
 ## 四条安全与隐私原则
 
-1. **默认只读**：v0.1 全部检测均为只读诊断，不修改任何系统设置（后续 v0.2 涉及本机配置变更将默认 dry-run，显式 `--apply` 才执行且先自动备份）。
+1. **默认只读**：当前版本全部检测均为只读诊断，不修改注册表、防火墙、路由、网卡或系统代理（后续 v1.0 涉及本机配置变更将默认 dry-run，显式 `--apply` 才执行且先自动快照备份）。
 2. **仅本机回环**：可视化服务严格绑定 `127.0.0.1` + 一次性随机令牌，局域网其他设备无法访问。
 3. **不碰校园网管控**：只做网络诊断与本机合规配置，不提供任何绕过校园认证或计费的功能。
 4. **零遥测与一键脱敏**：无任何数据上报或埋点；页面与 CLI 均支持 `--redact` 隐藏全部个人网络标识。
@@ -71,9 +81,11 @@
 | 命令 | 作用 |
 | :--- | :--- |
 | `tongle ui` | 启动本地浏览器一体化诊断台（推荐，集成全部功能） |
-| `tongle` / `tongle diagnose` | 终端一键全身体检，输出大白话文本报告 |
+| `tongle` / `tongle diagnose` | 终端一键全身体检（含本机远控 / 串流宿主自检），输出大白话文本报告 |
 | `tongle peer <对方IP>` | 检测同网段两台设备是否被校园网二层隔离（支持 `--ports 3389,22`） |
-| `tongle proxy-check` | 检查代理软件 TUN 路由是否与 Tailscale 冲突 |
+| `tongle peer <对方IP> --profile moonlight` | 按远控 / 串流协议预设探测端口；可选 `moonlight`、`rdp`、`rustdesk`、`parsec`、`ssh` |
+| `tongle stream` | 检查本机 Sunshine / RDP / VNC / RustDesk / SSH 宿主就绪度与暴露风险 |
+| `tongle proxy-check` | 检查代理软件 TUN 路由是否与 Tailscale / EasyTier / ZeroTier / WireGuard 冲突 |
 | `tongle tailscale`（或 `tongle ts --ping`） | 查看各节点直连/中继状态并实测真实往返延迟 |
 
 <details>
@@ -93,7 +105,7 @@ cd tongle
 # 一键编译并打开可视化诊断台
 make ui
 
-# 或运行完整质量门禁（fmt + 跨平台 vet + 单测 + 四端静态编译）
+# 或运行完整质量门禁（fmt + 三平台 vet + 单测 + 六端静态编译）
 make check
 ```
 
@@ -101,11 +113,27 @@ make check
 
 ---
 
-## 路线图与开发文档
+## 三阶段演进路线图
 
 ```text
-v0.1 只读体检 + 一体化 Web 诊断台（Mac + Win） ──▶ v0.2 Windows RDP 安全加固与一键还原 ──▶ v0.3 各校实测数据汇总 Wiki
+v0.2（当前落地）
+  多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要
+      │
+      ▼
+v0.3（下一阶段）
+  双端 60s 临时回声探针：tongle listen --once
+  实测组网隧道 DF-MTU 分片黑洞与 60fps 视频突发帧 UDP 抖动
+  换算最佳串流码率
+      │
+      ▼
+v1.0（稳态）
+  internal/change 事务式防火墙 / RDP 安全加固与 JSON 快照一键回滚
+  Web UI 永久保持只读 dry-run 预览
 ```
 
-- [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [任务清单](docs/tasks/INDEX.md)
+- **v0.2（当前落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
+- **v0.3（下一阶段）**：双端 60s 临时回声探针（`tongle listen --once`），实测组网隧道 DF-MTU 分片黑洞与 60fps 视频突发帧 UDP 抖动，换算最佳串流码率。
+- **v1.0（稳态）**：`internal/change` 事务式防火墙 / RDP 安全加固与 JSON 快照一键回滚（Web UI 永久保持只读 dry-run 预览）。
+
+- [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md) · [任务清单](docs/tasks/INDEX.md)
 - 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

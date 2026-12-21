@@ -28,6 +28,7 @@ var DefaultPorts = []int{3389, 22, 445, 5900}
 type Config struct {
 	Target      netip.Addr
 	Ports       []int         // 为空时用 DefaultPorts
+	Profile     string        // 可选端口预设名，大小写不敏感；Ports 非空时以 Ports 为准
 	DialTimeout time.Duration // 单个端口的 TCP 连接超时，默认 1.5s
 }
 
@@ -41,7 +42,14 @@ type Check struct {
 // New 创建检查项。
 func New(cfg Config) *Check {
 	if len(cfg.Ports) == 0 {
-		cfg.Ports = DefaultPorts
+		if cfg.Profile != "" {
+			if ports, _, err := ResolveProfilePorts(cfg.Profile); err == nil {
+				cfg.Ports = ports
+			}
+		}
+		if len(cfg.Ports) == 0 {
+			cfg.Ports = DefaultPorts
+		}
 	}
 	if cfg.DialTimeout == 0 {
 		cfg.DialTimeout = 1500 * time.Millisecond
@@ -105,6 +113,7 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		return Analyze(c.cfg, f)
 	}
 
+	_, meshRoute := nonTailscaleMeshRoute(f.RouteTo, f.Ifaces)
 	isTS := isTailscaleTarget(target, f.Ifaces)
 	_, sameSub := findSameSubnetPrefix(target, f.Ifaces)
 
@@ -117,8 +126,8 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		probe = defaultProbeTCPPorts
 	}
 
-	// 仅同网段且非 Tailscale 地址才做二层 ARP 隔离比对
-	if !isTS && sameSub {
+	// 仅同网段、非 Tailscale、非其他组网虚拟网卡的目标才做二层 ARP 隔离比对
+	if !isTS && !meshRoute && sameSub {
 		poke(ctx, target, 250*time.Millisecond)
 
 		var neighWG sync.WaitGroup
@@ -216,6 +225,17 @@ func Analyze(cfg Config, f Facts) []finding.Finding {
 	}
 
 	// 4. Tailscale 虚拟网目标
+	if it, ok := nonTailscaleMeshRoute(f.RouteTo, f.Ifaces); f.RouteToErr == nil && ok {
+		out = append(out, finding.New("peer.target_is_mesh", finding.Info,
+			fmt.Sprintf("%s 走组网加密虚拟网卡（%s），跳过局域网 ARP 隔离检测", target, it.Label())).
+			WithDetail("发往 %s 的流量从 %s 出去，说明目标在 ZeroTier / EasyTier / WireGuard 这类组网里。组网流量走加密隧道，不受学校局域网 ARP 隔离影响；下面继续帮你探测常用端口通不通。", target, it.Label()).
+			WithEvidence("route_iface", f.RouteTo.Iface).
+			WithEvidence("target", target.String()))
+		out = append(out, analyzePorts(f.Ports, false, false)...)
+		return out
+	}
+
+	// 5. Tailscale 虚拟网目标
 	if isTailscaleTarget(target, f.Ifaces) {
 		out = append(out, finding.New("peer.target_is_tailscale", finding.Info,
 			fmt.Sprintf("%s 是 Tailscale 虚拟网地址，跳过局域网隔离检测", target)).
@@ -225,7 +245,7 @@ func Analyze(cfg Config, f Facts) []finding.Finding {
 		return out
 	}
 
-	// 5. 检查是否在同一网段
+	// 6. 检查是否在同一网段
 	localPfx, sameSub := findSameSubnetPrefix(target, f.Ifaces)
 	if !sameSub {
 		localSample := firstPhysicalPrefix(f.Ifaces)
@@ -239,7 +259,7 @@ func Analyze(cfg Config, f Facts) []finding.Finding {
 		return out
 	}
 
-	// 6. 同网段二层 ARP 隔离判定
+	// 7. 同网段二层 ARP 隔离判定
 	l2Blocked := false
 	hasOpenOrClosed := hasPortReachable(f.Ports)
 
@@ -299,7 +319,7 @@ func Analyze(cfg Config, f Facts) []finding.Finding {
 			WithEvidence("target_mac", f.TargetNeigh.MAC.String()))
 	}
 
-	// 7. TCP 端口探测结论
+	// 8. TCP 端口探测结论
 	out = append(out, analyzePorts(f.Ports, !l2Blocked, l2Blocked)...)
 	return out
 }
@@ -323,16 +343,18 @@ func analyzePorts(ports []PortResult, l2OK bool, l2Blocked bool) []finding.Findi
 			fmt.Sprintf("端口可达：开放了 %d 个常用服务端口", len(openList))).
 			WithDetail("已开放：%s。说明网络连通和对方服务都没有问题，可以直接连。", strings.Join(openList, "、")).
 			WithEvidence("ports", formatPortSummary(ports))
-		return []finding.Finding{fnd}
+		out := []finding.Finding{fnd}
+		return append(out, analyzeStreamPartial(ports)...)
 	}
 
 	if len(closedList) > 0 {
-		return []finding.Finding{
+		out := []finding.Finding{
 			finding.New("peer.port_closed", finding.Info, "网络包已经能到达对方电脑，但目标服务没开").
 				WithDetail("收到对方系统返回的“拒绝连接（RST）”，这是一个好消息：说明学校网络和防火墙都没有把包吞掉，只是 %s 这几个服务目前没启动。", strings.Join(closedList, "、")).
 				WithFix("如果你要连 Windows 远程桌面，请到对方电脑的「设置 → 系统 → 远程桌面」打开开关（仍建议只在 Tailscale 网卡放行）。").
 				WithEvidence("ports", formatPortSummary(ports)),
 		}
+		return append(out, analyzeStreamPartial(ports)...)
 	}
 
 	// 全部超时
@@ -347,12 +369,44 @@ func analyzePorts(ports []PortResult, l2OK bool, l2Blocked bool) []finding.Findi
 		title = "常用端口全部超时，可能被校园网隔离或对方防火墙拦住"
 		detail = "发往对方常用端口的请求没有任何回应。跨网段情况下，既可能是学校防火墙拦掉了楼宇间互访，也可能是对方 Windows 防火墙处于「公用网络」拦截状态。"
 	}
-	return []finding.Finding{
+	out := []finding.Finding{
 		finding.New("peer.port_filtered", finding.Warn, title).
 			WithDetail("%s", detail).
 			WithFix("安全提醒：千万不要把校园网改成「专用网络」或直接关掉防火墙对整个学校放行 3389（同校任何人扫端口都能撞你的密码）。",
 				"推荐做法：用 Tailscale 组网，并在 Windows 防火墙里只对 Tailscale 虚拟网卡和 100.64.0.0/10 放行 3389（后续 v0.2 的 `tongle rdp harden` 会帮你一键配好）。").
 			WithEvidence("ports", formatPortSummary(ports)),
+	}
+	return append(out, analyzeStreamPartial(ports)...)
+}
+
+// analyzeStreamPartial 诊断 Moonlight / Sunshine 的“能配对但一串流就黑屏”。
+// 触发条件：至少一个 Sunshine 配对 / Web 端口开放，且本次探测了 48010，
+// 但 48010 处于 timeout / closed 状态。
+func analyzeStreamPartial(ports []PortResult) []finding.Finding {
+	pairingOpen := false
+	rtsp := PortResult{}
+	hasRTSP := false
+	for _, p := range ports {
+		switch p.Port {
+		case 47984, 47989, 47990:
+			if p.State == PortOpen {
+				pairingOpen = true
+			}
+		case 48010:
+			hasRTSP = true
+			rtsp = p
+		}
+	}
+	if !pairingOpen || !hasRTSP || (rtsp.State != PortTimeout && rtsp.State != PortClosed) {
+		return nil
+	}
+	return []finding.Finding{
+		finding.New("peer.stream_partial", finding.Warn,
+			"检测到 Sunshine 配对端口已通，但串流会话端口 48010 不可达").
+			WithDetail("这是 Moonlight 最经典的“能搜到电脑或能配对，一点开始串流就卡死报错/黑屏”诱因——防火墙只放行了 Web/发现端口，拦住了 RTSP 48010（或音视频 UDP 47998–48000）。").
+			WithFix("在被控端防火墙对组网虚拟网卡（Tailscale / EasyTier / ZeroTier）完整放行 Sunshine 端口组（TCP 47984, 47989, 47990, 48010 与 UDP 47998–48000, 48002, 48010）。",
+				"若经组网隧道串流黑屏，把 Moonlight 客户端设置中的分辨率/码率适当调低或检查组网网卡 MTU（建议 1280–1380）。").
+			WithEvidence("rtsp_48010", string(rtsp.State)),
 	}
 }
 
@@ -392,7 +446,55 @@ func isTailscaleTarget(target netip.Addr, ifaces []platform.Interface) bool {
 	return false
 }
 
+// isNonProxyMeshIface 判断网卡是不是合法的组网虚拟网卡
+// （Tailscale / ZeroTier / EasyTier / WireGuard），并排除代理软件的 Fake-IP TUN。
+func isNonProxyMeshIface(it platform.Interface) bool {
+	if platform.IsTailscale(it) {
+		return true
+	}
+	if platform.IsFakeIPTUN(it) {
+		return false
+	}
+	text := strings.ToLower(it.Name + " " + it.DisplayName)
+	for _, proxyName := range []string{"clash", "mihomo", "sing"} {
+		if strings.Contains(text, proxyName) {
+			return false
+		}
+	}
+	for _, meshName := range []string{"tailscale", "zerotier", "easytier", "wireguard"} {
+		if strings.Contains(text, meshName) {
+			return true
+		}
+	}
+	for _, name := range []string{strings.ToLower(it.Name), strings.ToLower(it.DisplayName)} {
+		if name == "" {
+			continue
+		}
+		for _, prefix := range []string{"zt", "easytier", "et_", "wg"} {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nonTailscaleMeshRoute 返回目标路由命中的非 Tailscale 组网网卡。
+func nonTailscaleMeshRoute(rt platform.Route, ifaces []platform.Interface) (platform.Interface, bool) {
+	it, ok := platform.FindInterface(ifaces, rt.Iface)
+	if !ok || !isNonProxyMeshIface(it) {
+		return platform.Interface{}, false
+	}
+	if platform.IsTailscale(it) || strings.Contains(strings.ToLower(it.Name+" "+it.DisplayName), "tailscale") {
+		return platform.Interface{}, false
+	}
+	return it, true
+}
+
 func isProxyTunnelRoute(rt platform.Route, ifaces []platform.Interface) bool {
+	if it, ok := platform.FindInterface(ifaces, rt.Iface); ok && isNonProxyMeshIface(it) {
+		return false
+	}
 	if rt.Gateway.IsValid() && netx.Classify(rt.Gateway) == netx.ClassFakeIP {
 		return true
 	}

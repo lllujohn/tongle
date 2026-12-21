@@ -120,6 +120,70 @@ func IsFakeIPTUN(i Interface) bool {
 	return false
 }
 
+// MeshKind 是虚拟组网（多机互联）工具的类型。
+type MeshKind string
+
+const (
+	MeshNone      MeshKind = ""
+	MeshTailscale MeshKind = "tailscale"
+	MeshZeroTier  MeshKind = "zerotier"
+	MeshEasyTier  MeshKind = "easytier"
+	MeshWireGuard MeshKind = "wireguard"
+)
+
+// DetectMesh 判断网卡是不是某种虚拟组网隧道。
+//
+// 注意：带 198.18.0.0/15 的一定是代理 TUN（Clash/mihomo/sing-box 的 fake-ip），
+// 必须在匹配 ZeroTier/WireGuard 等关键字之前排除，绝不误判成组网网卡。
+func DetectMesh(i Interface) MeshKind {
+	if IsTailscale(i) {
+		return MeshTailscale
+	}
+	if IsFakeIPTUN(i) {
+		return MeshNone
+	}
+
+	low := strings.ToLower(i.Name + " " + i.DisplayName)
+	lowName := strings.ToLower(strings.TrimSpace(i.Name))
+
+	for _, kw := range []string{"clash", "mihomo", "sing-box", "singbox", "nekoray", "v2ray", "xray"} {
+		if strings.Contains(low, kw) {
+			return MeshNone
+		}
+	}
+	if strings.HasPrefix(lowName, "zt") || strings.Contains(low, "zerotier") {
+		return MeshZeroTier
+	}
+	if strings.HasPrefix(lowName, "easytier") || strings.HasPrefix(lowName, "et_") || strings.Contains(low, "easytier") {
+		return MeshEasyTier
+	}
+	if strings.HasPrefix(lowName, "wg") || strings.Contains(low, "wireguard") {
+		return MeshWireGuard
+	}
+	return MeshNone
+}
+
+// IsMeshTunnel 判断网卡是不是虚拟组网隧道（Tailscale/ZeroTier/EasyTier/WireGuard）。
+func IsMeshTunnel(i Interface) bool {
+	return DetectMesh(i) != MeshNone
+}
+
+// MeshDisplayName 返回组网类型的展示名。
+func MeshDisplayName(k MeshKind) string {
+	switch k {
+	case MeshTailscale:
+		return "Tailscale"
+	case MeshZeroTier:
+		return "ZeroTier"
+	case MeshEasyTier:
+		return "EasyTier"
+	case MeshWireGuard:
+		return "WireGuard"
+	default:
+		return string(k)
+	}
+}
+
 // FindInterface 按名字查找网卡。
 func FindInterface(ifs []Interface, name string) (Interface, bool) {
 	for _, i := range ifs {

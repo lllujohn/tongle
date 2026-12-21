@@ -11,3 +11,7 @@
 *.swp
 *.test
 coverage.out
+
+# 前端源码依赖与临时构建目录（编译后产物已同步至 internal/report/ui/）
+/ui-src/node_modules/
+/ui-src/dist/

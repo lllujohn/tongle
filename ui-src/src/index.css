@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-family: "Inter", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    margin: 0;
+    overflow-x: clip;
+  }
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native smooth <details> accordion */
+details.ev-details > summary {
+  list-style: none;
+}
+details.ev-details > summary::-webkit-details-marker {
+  display: none;
+}
+details.ev-details > summary::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+details.ev-details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+@keyframes tongle-bypass-flow {
+  from {
+    stroke-dashoffset: 160;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tongle-spine-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tongle-beacon-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.22);
+  }
+}
+
+.tongle-bypass-comet {
+  animation: tongle-bypass-flow 2.8s linear infinite;
+}
+
+.tongle-spine-pulse {
+  animation: tongle-spine-flow 1.6s linear infinite;
+}
+
+.tongle-beacon-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: tongle-beacon-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tongle-bypass-comet,
+  .tongle-spine-pulse,
+  .tongle-beacon-ring {
+    animation: none !important;
+  }
+}

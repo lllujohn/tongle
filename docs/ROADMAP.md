@@ -1,69 +1,47 @@
 # 路线图
 
+> **tongle（通了）的定位：多设备远控与串流直连的跨层冲突裁判。**
+>
+> 覆盖校园网、合租内网、办公 / 酒店 Wi-Fi、掌机 / 平板异地串流等真实场景，
+> 原生支持 **Windows + macOS + Linux**，从物理网卡、网关、代理 TUN、组网虚拟网卡一路判到本机远控 / 串流宿主。
+
 ```mermaid
 flowchart LR
-    A["v0.1 只读体检<br/>Mac + Win"] --> B["v0.2 Windows RDP<br/>加固 / 调优 / 还原 / 导出"]
-    B --> C["v0.3 各校实测数据<br/>汇总到 Wiki"]
-    C --> D["v1.0 Wails 图形界面"]
+    A["v0.2 当前落地<br/>多组网 × 多串流跨层冲突裁判<br/>Windows + macOS + Linux"] --> B["v0.3 下一阶段<br/>双端 60s 临时回声探针<br/>实测 DF-MTU / UDP 抖动"]
+    B --> C["v1.0 稳态<br/>事务式防火墙 / RDP 加固<br/>与 JSON 快照一键回滚"]
 ```
 
-## v0.1 — 只读体检 + 一体化 Web UI（✅ v0.1.0 已发布）
+## v0.2 — 当前落地：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要
 
-| 周 | 里程碑 | 任务 |
-|---|---|---|
-| 第 1 周 | 平台层能跑：Mac/Win 都能拿到网关、路由、ARP | T00 采集真机数据（用户本人）、T01、T02、T08 |
-| 第 2 周 | 四个检查项全部实现，单测覆盖 | T03、T04、T05、T06、T07 |
-| 第 3 周 | 真机联调 + Web UI + 发布 | T09 发布流水线、T10 CLI 打磨、`tongle ui` & `--html` 双语界面、一键安装与 `v0.1.0` 发布 |
+**已交付能力**
 
-**已交付基线（`v0.1.0`）**：包含上述全链路 CLI 检查、本地回环一体化 Web UI（支持中英文切换、Windows 无参双击直开、单文件 `--html` 导出）、macOS `启动通了.command` 及两平台 SHA256 一键安装脚本。
-
-**发布门槛**：在你的 Mac + 戴尔 Windows + 校园网（Wi-Fi / 有线各一次、Clash TUN 开/关各一次）组合下，
-报告里没有 `not_implemented`，所有 Fail/Warn 都与实际情况一致。
-
-## v0.2 — Windows RDP 加固（设计先行，v0.1 发布后开工）
-
-### 统一的"变更引擎"（`internal/change`）
-
-所有修改系统的功能共用一套机制，保证四条原则里的"默认只读、先预览、可还原"：
-
-```go
-type Change interface {
-    ID() string                                  // "rdp.nla"
-    Describe() string                            // "开启网络级身份验证（NLA）"
-    Read(ctx) (State, error)                     // 读当前值（用于备份和预览）
-    Plan(ctx, cur State) (want State, noop bool) // 计算目标值
-    Apply(ctx, want State) error
-    Revert(ctx, backup State) error
-}
-```
-
-- 不加 `--apply` 时只打印"将要做的修改"表格（当前值 → 目标值）——**dry-run 是默认行为**；
-- `--apply` 前检查管理员权限，先把所有 `Read()` 结果写入
-  `%ProgramData%\tongle\backups\<时间>-<命令>.json`，写成功后才开始改；
-- 任一步失败 → 自动按备份回滚已完成的步骤；
-- `tongle rdp restore [备份文件]` 默认还原最近一次。
-
-### 命令与修改项（具体注册表值需在 v0.2 任务中真机验证）
-
-| 命令 | 修改项 |
+| 能力 | 落地形式 |
 |---|---|
-| `rdp harden` | 开启远程桌面（`fDenyTSConnections=0`）；开启 NLA（`UserAuthentication=1`）；新建防火墙规则：TCP 3389 仅允许来源 `100.64.0.0/10` **且仅在 Tailscale 网卡上**（`-InterfaceAlias Tailscale`）；禁用系统自带的"远程桌面"宽松规则组 |
-| `rdp tune` | 优先 AVC444、开启硬件编码（组策略对应注册表）；帧率上限 60（`DWMFRAMEINTERVAL=15`） |
-| `rdp export` | 生成 `.rdp`：`full address` 用 MagicDNS 名，Retina 相关的 `desktopscalefactor`、`dynamic resolution`、`smart sizing` 等；**不写入密码** |
-| `rdp restore` | 按备份还原 |
+| 多组网冲突裁判 | Tailscale / EasyTier / ZeroTier / WireGuard 动态识别；`proxy-check` 判断组网子网是否被 Clash / Mihomo / sing-box 的 TUN 抢走，并给出可复制的排除处方 |
+| 多串流协议预设 | `tongle peer <IP> --profile moonlight\|rdp\|rustdesk\|parsec\|ssh` 与 Web UI 一键预设，自动换算端口组 |
+| 本机串流宿主自检 | `tongle stream`：只读探测 Sunshine / Apollo、RDP、VNC、RustDesk、SSH 就绪度，提示暴露面与组网隔离建议 |
+| 跨层隔离判定 | 同网段 ARP 代答 / AP 隔离、跨网段、Tailscale 与组网虚拟网目标分别走对应判据，并继续探测端口 |
+| Linux 原生支持 | `ip -j` 平台层实现；Linux amd64 / arm64 静态编译；macOS / Linux 共用一键安装脚本 |
+| 一键脱敏求助摘要 | 默认 `--redact` 隐藏 IP / MAC / 主机名，单文件 HTML 或 JSON 直接发 Issue / 论坛 |
 
-> [!WARNING]
-> 只限来源 `100.64.0.0/10` 不够：如果学校本身就分配 100.64/10 地址（见 `netinfo.cgnat_conflict`），
-> 校园网里的陌生人也能连 3389。所以规则必须同时绑定 Tailscale 网卡。
+**发布门槛**：Windows、macOS、Linux 三端均可无管理员权限完成只读体检；
+`tongle diagnose`、`tongle stream`、`tongle peer --profile ...`、`tongle ui` 在实验室服务器 / 飞牛 NAS / SteamOS 真机上无 `not_implemented`；
+所有 Fail / Warn 与实际网络状态一致。
 
-## v0.3 — 各校实测数据
+## v0.3 — 下一阶段：双端 60s 临时回声探针
 
-- `tongle diagnose --json --redact` 的输出即提交格式（`schema_version` 保证兼容）；
-- GitHub Issue 模板"提交我校数据"：学校、校区、网络类型（Wi-Fi/有线）、粘贴 JSON；
-- 脚本把 Issue 汇总成 Wiki 表格：各校是否 AP 隔离、有无 IPv6、NAT 难易、UDP 是否通；
-- 规则库 `docs/RULES.md` 根据新数据补充。
+目标是回答"这条组网隧道到底能不能稳定串流"：
 
-## v1.0 — 图形界面（可视化内核已在 v0.1 提前落地）
+- `tongle listen --once` 在两端临时起一次性回声探针（默认 60 秒后自动退出，不做常驻服务）；
+- 实测组网隧道上的 **DF-MTU 分片黑洞**：找到不分片可通的最大包长，避免 Moonlight / RDP 大帧被静默丢弃；
+- 实测 **60fps 视频突发帧的 UDP 抖动与丢包**，而非只看平均延迟；
+- 根据 MTU、抖动和丢包换算**最佳串流码率**，给出 Moonlight / RDP 的推荐设置；
+- 探针结果同样支持 `--redact` 脱敏与 JSON / HTML 导出，便于跨校对比。
 
-- **v0.1 已落地（零依赖单文件）**：`internal/report/ui/` 统一内嵌静态前端 + `tongle ui` 本地回环浏览器界面（仅监听 `127.0.0.1`、一次性随机 Token 防 CSRF、动态 SVG 链路拓扑图、一键脱敏视图与配置复制）+ `--html` 离线单文件交互报告；
-- **v1.0 Wails 原生桌面套壳**：Go 后端直接复用 `engine.Run` 返回的 `Report` 结构，前端 100% 复用现有可视化页面，无需改动 engine/finding 契约——JSON 格式就是前后端接口。
+## v1.0 — 稳态：事务式变更与永久只读预览
+
+- 新增 `internal/change`：统一的事务式变更引擎，覆盖防火墙规则与 RDP 安全加固；
+- 每个变更先 `Read` 当前状态、生成 dry-run 预览，`--apply` 前写入 JSON 快照；
+- 任一步失败自动回滚，`tongle rdp restore` 可按最近一次 JSON 快照一键还原；
+- **Web UI 永久保持只读 dry-run 预览**，所有写操作只允许在 CLI 显式确认后执行；
+- 继续遵守"不碰校园网管控"原则：只做本机合规配置，不提供任何绕过校园认证或计费的能力。

@@ -106,6 +106,26 @@ func portLabel(port int) string {
 		return "445 (文件共享/SMB)"
 	case 5900:
 		return "5900 (屏幕共享/VNC)"
+	case 47984:
+		return "47984 (Sunshine HTTPS 配对)"
+	case 47989:
+		return "47989 (Sunshine HTTP 发现)"
+	case 47990:
+		return "47990 (Sunshine Web 控制台)"
+	case 48010:
+		return "48010 (Moonlight RTSP 串流握手)"
+	case 21115:
+		return "21115 (RustDesk NAT 测试)"
+	case 21116:
+		return "21116 (RustDesk ID 注册/心跳)"
+	case 21117:
+		return "21117 (RustDesk 中继服务)"
+	case 21118:
+		return "21118 (RustDesk Web 客户端)"
+	case 21119:
+		return "21119 (RustDesk 中继 Web)"
+	case 27036:
+		return "27036 (Steam Remote Play)"
 	default:
 		return fmt.Sprintf("%d", port)
 	}

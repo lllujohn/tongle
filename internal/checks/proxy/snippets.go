@@ -1,5 +1,10 @@
 package proxy
 
+import (
+	"fmt"
+	"strings"
+)
+
 // mihomoRouteExcludeFix 返回 Mihomo / Clash Verge Rev 的 TUN 排除网段操作指引与配置片段。
 func mihomoRouteExcludeFix() []string {
 	return []string{
@@ -11,6 +16,38 @@ tun:
     - fd7a:115c:a1e0::/48`,
 		`如果你用的是 sing-box，在 inbound (type: tun) 里加上：
 "route_exclude_address": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]`,
+	}
+}
+
+// dynamicMeshRouteExcludeFix 根据本机真实检测到的组网网段生成可直接复制的
+// Mihomo / Clash Verge Rev 与 sing-box 排除配置。prefixes 会去重并保持原顺序。
+func dynamicMeshRouteExcludeFix(prefixes []string) []string {
+	seen := make(map[string]bool, len(prefixes))
+	uniq := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		uniq = append(uniq, p)
+	}
+	if len(uniq) == 0 {
+		uniq = append(uniq, "100.64.0.0/10")
+	}
+
+	inline := strings.Join(uniq, "`、`")
+	yamlLines := make([]string, len(uniq))
+	quoted := make([]string, len(uniq))
+	for i, p := range uniq {
+		yamlLines[i] = "    - " + p
+		quoted[i] = `"` + p + `"`
+	}
+
+	return []string{
+		fmt.Sprintf("Clash Verge Rev 图形界面改法：设置 → TUN 模式（点右侧齿轮）→ 在「排除路由地址 / route-exclude-address」里加上 `%s`，保存并重启 TUN。", inline),
+		"手写 Mihomo / Clash YAML 配置片段（与上方二选一）：\ntun:\n  route-exclude-address:\n" + strings.Join(yamlLines, "\n"),
+		fmt.Sprintf("如果你用的是 sing-box，在 inbound (type: tun) 里加上：\n\"route_exclude_address\": [%s]", strings.Join(quoted, ", ")),
 	}
 }
 

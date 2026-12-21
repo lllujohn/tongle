@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# 通了（tongle）macOS 一键安装脚本
+# 通了（tongle）macOS / Linux 一键安装脚本
 # 用法：curl -fsSL https://raw.githubusercontent.com/lllujohn/tongle/main/scripts/install.sh | sh
 # 可选参数：--ui（安装后直接拉起本机可视化诊断界面）
 set -eu
@@ -13,10 +13,14 @@ for arg in "$@"; do
 done
 
 OS="$(uname -s)"
-if [ "$OS" != "Darwin" ]; then
-  echo "错误：此脚本面向 macOS；Windows 请运行 install.ps1 或直接下载 Releases 中的 tongle.exe。" >&2
-  exit 1
-fi
+case "$OS" in
+  Darwin) ARCHIVE_OS="macos" ;;
+  Linux)  ARCHIVE_OS="linux" ;;
+  *)
+    echo "错误：此脚本支持 macOS 与 Linux；Windows 请运行 install.ps1 或直接下载 Releases 中的 tongle.exe。" >&2
+    exit 1
+    ;;
+esac
 
 RAW_ARCH="$(uname -m)"
 case "$RAW_ARCH" in
@@ -41,13 +45,13 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
-ARCHIVE="tongle_${VERSION}_macos_${ARCH}.tar.gz"
+ARCHIVE="tongle_${VERSION}_${ARCHIVE_OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "正在下载 ${ARCHIVE}（macOS ${ARCH}）..."
+echo "正在下载 ${ARCHIVE}（${OS} ${ARCH}）..."
 curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
@@ -57,7 +61,12 @@ if [ -z "$EXPECTED_SHA" ]; then
   exit 1
 fi
 
-ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+# Linux 标配 sha256sum；macOS 标配 shasum -a 256。
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+else
+  ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+fi
 if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
   echo "错误：SHA256 校验失败，已中止安装。" >&2
   echo "  期望：${EXPECTED_SHA}" >&2
@@ -67,7 +76,9 @@ fi
 echo "SHA256 校验通过。"
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
-xattr -d com.apple.quarantine "${TMP_DIR}/tongle" 2>/dev/null || true
+if [ "$OS" = "Darwin" ]; then
+  xattr -d com.apple.quarantine "${TMP_DIR}/tongle" 2>/dev/null || true
+fi
 
 if [ -d "/opt/homebrew/bin" ] && [ -w "/opt/homebrew/bin" ]; then
   INSTALL_DIR="/opt/homebrew/bin"
@@ -87,8 +98,13 @@ case ":${PATH}:" in
     echo "直接运行：tongle ui（打开一体化可视化诊断台）或 tongle（终端快检）"
     ;;
   *)
+    if [ "$OS" = "Darwin" ]; then
+      SHELL_RC="~/.zshrc"
+    else
+      SHELL_RC="~/.bashrc"
+    fi
     echo "提示：请先将 ${INSTALL_DIR} 加入 PATH（或直接运行 ${INSTALL_DIR}/tongle ui）："
-    echo "  echo 'export PATH=\"${INSTALL_DIR}:\$PATH\"' >> ~/.zshrc && source ~/.zshrc"
+    echo "  echo 'export PATH=\"${INSTALL_DIR}:\$PATH\"' >> ${SHELL_RC} && . ${SHELL_RC}"
     ;;
 esac
 

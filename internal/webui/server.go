@@ -201,9 +201,10 @@ func (s *Server) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 }
 
 type peerReq struct {
-	Target string `json:"target"`
-	Ports  []int  `json:"ports"`
-	Redact *bool  `json:"redact"`
+	Target  string `json:"target"`
+	Ports   []int  `json:"ports"`
+	Profile string `json:"profile"`
+	Redact  *bool  `json:"redact"`
 }
 
 func (s *Server) handlePeer(w http.ResponseWriter, r *http.Request) {
@@ -227,13 +228,20 @@ func (s *Server) handlePeer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	profile := strings.TrimSpace(req.Profile)
+	if profile != "" {
+		if _, _, err := peer.ResolveProfilePorts(profile); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	wantRedact := true
 	if req.Redact != nil {
 		wantRedact = *req.Redact
 	}
 	env := s.deps.NewEnv(s.deps.Timeout)
 	rep := engine.Run(r.Context(), env, "peer", []engine.Check{
-		s.deps.PeerCheck(peer.Config{Target: ip, Ports: req.Ports}),
+		s.deps.PeerCheck(peer.Config{Target: ip, Ports: req.Ports, Profile: profile}),
 	})
 	s.writeReportJSON(w, rep, wantRedact)
 }

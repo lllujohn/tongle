@@ -195,6 +195,24 @@ func TestWebUIIndexAndAPIs(t *testing.T) {
 		t.Fatalf("/api/peer 响应异常（code=%d）：%s", rec.Code, rec.Body.String())
 	}
 
+	// POST /api/peer 串流协议预设（合法）
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/peer", bytes.NewBufferString(`{"target":"10.20.1.88","profile":"moonlight","redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("合法 profile 应返回 200，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+
+	// POST /api/peer 非法串流协议预设
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/peer", bytes.NewBufferString(`{"target":"10.20.1.88","profile":"bad_profile","redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "未知的预设") {
+		t.Fatalf("非法 profile 应返回 400 并提示可选预设，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+
 	// POST /api/tailscale --ping
 	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/tailscale", bytes.NewBufferString(`{"ping":true,"redact":true}`))
 	req.Header.Set("X-Tongle-Token", srv.Token())

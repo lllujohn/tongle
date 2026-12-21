@@ -151,3 +151,196 @@ func TestAnalyzeCleanTailscaleAndNotImplemented(t *testing.T) {
 		t.Fatalf("RouteTo 未实现时应报 Skip：%v", gotSkip)
 	}
 }
+
+func TestClassifyMeshIface(t *testing.T) {
+	cases := []struct {
+		name     string
+		it       platform.Interface
+		wantKind string
+		wantOK   bool
+	}{
+		{
+			name:     "tailscale",
+			it:       platform.Interface{Name: "utun4", Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("100.101.1.2/32")}},
+			wantKind: "Tailscale",
+			wantOK:   true,
+		},
+		{
+			name:     "zerotier 短名",
+			it:       platform.Interface{Name: "zt3f9a", Kind: platform.KindTunnel},
+			wantKind: "ZeroTier",
+			wantOK:   true,
+		},
+		{
+			name:     "zerotier 展示名",
+			it:       platform.Interface{Name: "en7", DisplayName: "ZeroTier One", Kind: platform.KindTunnel},
+			wantKind: "ZeroTier",
+			wantOK:   true,
+		},
+		{
+			name:     "easytier 前缀",
+			it:       platform.Interface{Name: "easytier0", Kind: platform.KindTunnel},
+			wantKind: "EasyTier",
+			wantOK:   true,
+		},
+		{
+			name:     "easytier et_ 前缀",
+			it:       platform.Interface{Name: "et_lan", Kind: platform.KindTunnel},
+			wantKind: "EasyTier",
+			wantOK:   true,
+		},
+		{
+			name:     "wireguard 前缀",
+			it:       platform.Interface{Name: "wg0", Kind: platform.KindTunnel},
+			wantKind: "WireGuard",
+			wantOK:   true,
+		},
+		{
+			name:     "wireguard 展示名",
+			it:       platform.Interface{Name: "utun9", DisplayName: "WireGuard", Kind: platform.KindTunnel},
+			wantKind: "WireGuard",
+			wantOK:   true,
+		},
+		{
+			name:   "fake-ip 必是代理 TUN",
+			it:     platform.Interface{Name: "zt3f9a", Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/16")}},
+			wantOK: false,
+		},
+		{
+			name:   "代理关键词优先于组网关键词",
+			it:     platform.Interface{Name: "wg-clash", Kind: platform.KindTunnel},
+			wantOK: false,
+		},
+		{
+			name:   "普通隧道不算组网",
+			it:     platform.Interface{Name: "utun6", Kind: platform.KindTunnel},
+			wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotKind, gotOK := classifyMeshIface(tc.it)
+			if gotOK != tc.wantOK || gotKind != tc.wantKind {
+				t.Fatalf("classifyMeshIface(%s) = (%q, %v)，期望 (%q, %v)", tc.it.Name, gotKind, gotOK, tc.wantKind, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestRunEasyTierHijackedByClashTUN(t *testing.T) {
+	// 仅运行 EasyTier + Clash TUN，10.144.144.2 被 utun1024 抢走。
+	ifaces := []platform.Interface{
+		{Name: "easytier0", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("10.144.144.1/24")}},
+		{Name: "utun1024", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/16")}},
+	}
+	fake := &platform.Fake{
+		Ifaces: ifaces,
+		Table4: []platform.Route{
+			{Dst: pfx("0.0.0.0/1"), Gateway: addr("198.18.0.1"), Iface: "utun1024"},
+			{Dst: pfx("128.0.0.0/1"), Gateway: addr("198.18.0.1"), Iface: "utun1024"},
+		},
+		RoutesTo: map[netip.Addr]platform.Route{
+			addr("10.144.144.2"): {Dst: pfx("64.0.0.0/2"), Gateway: addr("198.18.0.1"), Iface: "utun1024"},
+		},
+	}
+	env := &engine.Env{Platform: fake, Exec: sysexec.NewFake()}
+	got := ids(New(Config{}).Run(context.Background(), env))
+
+	hijack, ok := got["proxy.mesh_route_hijacked"]
+	if !ok || hijack.Severity != finding.Fail {
+		t.Fatalf("EasyTier 子网被 Clash TUN 抢走时应报 proxy.mesh_route_hijacked(Fail)：%v", got)
+	}
+	if !strings.Contains(hijack.Title, "EasyTier") || !strings.Contains(hijack.Title, "10.144.144.0/24") {
+		t.Errorf("结论标题应包含组网名和子网：%s", hijack.Title)
+	}
+	if !strings.Contains(hijack.Detail, "10.144.144.2") {
+		t.Errorf("说明里应指出实际探针地址：%s", hijack.Detail)
+	}
+	fixText := strings.Join(hijack.Fix, "\n")
+	for _, want := range []string{"10.144.144.0/24", "route-exclude-address", "route_exclude_address"} {
+		if !strings.Contains(fixText, want) {
+			t.Errorf("动态修复片段缺少 %q：\n%s", want, fixText)
+		}
+	}
+	if _, exists := got["proxy.mesh_route_ok"]; exists {
+		t.Errorf("被劫持时不应同时报 mesh_route_ok：%v", got)
+	}
+
+	tun, ok := got["proxy.tun_detected"]
+	if !ok || strings.Contains(tun.Title, "easytier0") {
+		t.Fatalf("只应把 utun1024 识别为代理 TUN，不能误报 easytier0：%v", tun)
+	}
+	for _, pt := range detectProxyTUNs(ifaces, fake.Table4) {
+		if pt.Iface.Name == "easytier0" {
+			t.Fatalf("detectProxyTUNs 不应把 EasyTier 当成代理 TUN：%v", pt)
+		}
+	}
+}
+
+func TestRunZeroTierNotMisdetectedAndRouteOK(t *testing.T) {
+	// ZeroTier + Clash TUN，但 Clash 已排除 192.168.192.0/24，探针应走 zt3f9a。
+	ifaces := []platform.Interface{
+		{Name: "zt3f9a", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("192.168.192.10/24")}},
+		{Name: "utun1024", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/16")}},
+	}
+	fake := &platform.Fake{
+		Ifaces: ifaces,
+		RoutesTo: map[netip.Addr]platform.Route{
+			addr("192.168.192.11"): {Dst: pfx("192.168.192.0/24"), Iface: "zt3f9a"},
+		},
+	}
+	env := &engine.Env{Platform: fake, Exec: sysexec.NewFake()}
+	got := ids(New(Config{}).Run(context.Background(), env))
+
+	if _, exists := got["proxy.mesh_route_hijacked"]; exists {
+		t.Fatalf("已经排除 ZeroTier 网段时不应报劫持：%v", got)
+	}
+	okFinding, exists := got["proxy.mesh_route_ok"]
+	if !exists || okFinding.Severity != finding.OK {
+		t.Fatalf("ZeroTier 子网正常走 zt3f9a 时应报 proxy.mesh_route_ok(OK)：%v", got)
+	}
+	if !strings.Contains(okFinding.Title, "ZeroTier") || !strings.Contains(okFinding.Title, "192.168.192.0/24") {
+		t.Errorf("结论标题应包含组网名和子网：%s", okFinding.Title)
+	}
+
+	for _, pt := range detectProxyTUNs(ifaces, nil) {
+		if pt.Iface.Name == "zt3f9a" {
+			t.Fatalf("detectProxyTUNs 不应把 ZeroTier 当成代理 TUN：%v", pt)
+		}
+	}
+	if tun, exists := got["proxy.tun_detected"]; exists && strings.Contains(tun.Title, "zt3f9a") {
+		t.Fatalf("proxy.tun_detected 不应包含 zt3f9a：%v", tun)
+	}
+}
+
+func TestRunTailscaleAndEasyTierNoProxy(t *testing.T) {
+	// Tailscale 与 EasyTier 同时在线，且没有代理 TUN。
+	ifaces := []platform.Interface{
+		{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
+		{Name: "utun4", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("100.101.1.2/32")}},
+		{Name: "easytier0", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("10.144.144.1/24")}},
+	}
+	fake := &platform.Fake{
+		Ifaces: ifaces,
+		RoutesTo: map[netip.Addr]platform.Route{
+			netx.MagicDNS:        {Dst: pfx("100.100.100.100/32"), Iface: "utun4"},
+			addr("10.144.144.2"): {Dst: pfx("10.144.144.0/24"), Iface: "easytier0"},
+		},
+	}
+	env := &engine.Env{Platform: fake, Exec: sysexec.NewFake()}
+	got := ids(New(Config{}).Run(context.Background(), env))
+
+	for id, want := range map[string]finding.Severity{
+		"proxy.no_tun":        finding.OK,
+		"proxy.ts_route_ok":   finding.OK,
+		"proxy.mesh_route_ok": finding.OK,
+	} {
+		fnd, exists := got[id]
+		if !exists || fnd.Severity != want {
+			t.Fatalf("应输出 %s(%s)：%v", id, want, got)
+		}
+	}
+	if _, exists := got["proxy.mesh_route_hijacked"]; exists {
+		t.Fatalf("没有代理 TUN 时不应报组网劫持：%v", got)
+	}
+}

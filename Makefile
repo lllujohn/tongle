@@ -10,7 +10,7 @@ LDFLAGS := -s -w \
 	-X github.com/lllujohn/tongle/internal/version.Commit=$(COMMIT) \
 	-X github.com/lllujohn/tongle/internal/version.Date=$(DATE)
 
-.PHONY: all check fmt fmt-check vet test build ui cross clean
+.PHONY: all check fmt fmt-check vet test build build-ui ui cross clean
 
 all: check
 
@@ -35,6 +35,9 @@ vet:
 test:
 	$(GO) test -count=1 ./...
 
+build-ui:
+	cd ui-src && npm run build
+
 build:
 	mkdir -p dist
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle ./cmd/tongle
@@ -48,6 +51,8 @@ cross:
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle-darwin-amd64      ./cmd/tongle
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle-windows-amd64.exe ./cmd/tongle
 	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle-windows-arm64.exe ./cmd/tongle
+	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle-linux-amd64        ./cmd/tongle
+	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/tongle-linux-arm64        ./cmd/tongle
 
 clean:
 	rm -rf dist

@@ -48,6 +48,7 @@
 |---|---|---|---|---|
 | `peer.target_invalid` | Fail | 目标是本机、回环、组播、广播地址 | 提示输入对方设备的 IP 及查看方法 | 已实现 |
 | `peer.target_is_tailscale` | Info | 目标在 `100.64/10` 且本机有 Tailscale 网卡 | 这是 Tailscale 地址，ARP 不适用，改用 `tongle tailscale`；仍做 TCP 探测 | 已实现 |
+| `peer.target_is_mesh` | Info | `RouteTo(目标)` 出口是 ZeroTier / EasyTier / WireGuard 等非 Tailscale 组网虚拟网卡 | 目标在加密组网里，跳过局域网 ARP 隔离判断，继续探测常用端口 | 已实现 |
 | `peer.target_is_gateway` | Info | 目标就是网关 | 提示输入的是路由器地址 | 已实现 |
 | `peer.not_same_subnet` | Info | 目标不在任何物理网卡的网段内 | 跨网段（学校可能按楼/按 Wi-Fi 分了网段），ARP 判断不适用，只做 TCP | 已实现 |
 | `peer.route_via_tunnel` | Warn | `RouteTo(目标)` 出口是代理 TUN | 发往对方的流量被代理软件接管了：在代理软件里开启"绕过局域网"或把校园网段加入排除列表 | 已实现 |
@@ -57,7 +58,23 @@
 | `peer.port_open` | OK | TCP 握手成功 | 列出开放端口及对应服务（3389 远程桌面…） | 已实现 |
 | `peer.port_closed` | Info | 收到 RST（connection refused） | 能到达对方，只是服务没开；说明如何在对方开启 | 已实现 |
 | `peer.port_filtered` | Warn | 二层正常但所有端口超时 | 多半是对方防火墙（Windows 在"公用网络"下默认全挡）；**不建议**在校园网对所有人开放 3389，推荐 Tailscale + `rdp harden`（v0.2） | 已实现 |
+| `peer.stream_partial` | Warn | Sunshine 配对 / Web 端口（47984/47989/47990）至少一个开放，但串流会话端口 48010 超时或拒绝 | 典型的"能配对、一开串流就黑屏"：请完整放行 TCP 48010 与 UDP 47998–48000、48002、48010，并检查组网隧道 MTU / 码率 | 已实现 |
 | `peer.neighbor_unsupported` | Skip | 平台未实现 Neighbor | — | 已实现 |
+
+## stream — 远控与串流宿主
+
+**流程**：只读探测本机回环端口（`3389`、Sunshine `47984/47989/47990/48010`、RustDesk `21118`、VNC `5900`、SSH `22`），再结合已启用的组网虚拟网卡判断暴露面。**不监听任何端口**，避免触发 Windows 防火墙授权弹窗。
+
+| ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
+|---|---|---|---|---|
+| `stream.iface_error` | Warn | 读不到本机网卡列表 | 端口探测仍可用，但无法判断组网保护状态；建议重跑 `tongle diagnose`，仍失败则附报错提 Issue | 已实现 |
+| `stream.sunshine_ready` | OK | Sunshine 核心端口（47989/47984）与串流会话端口 48010 均开放 | 已启动 Sunshine / Apollo；异地串流需放行 UDP 47998–48000，并留意组网隧道 MTU 与码率 | 已实现 |
+| `stream.sunshine_partial` | Warn | 检测到 Sunshine 端口，但核心 Web/发现端口（47984/47989）与 48010 会话端口没有同时就绪 | 服务未完全启动、虚拟显示器异常或被防火墙拦截；重启 Sunshine，并只对组网网卡放行完整端口组 | 已实现 |
+| `stream.rdp_ready` | OK | 本机 TCP 3389 开放 | 已开启远程桌面；建议保持 UDP 3389（RDP Shortpath）畅通并开启 NLA | 已实现 |
+| `stream.other_host` | Info | 本机 SSH 22 / VNC 5900 / RustDesk 21118 任一开放 | 列出已就绪服务；确认只对回环或组网虚拟网卡开放 | 已实现 |
+| `stream.mesh_protected` | OK | 存在高敏感宿主（Sunshine / RDP / VNC），且本机有已启用组网虚拟地址 | 给出可填写的 Tailscale / ZeroTier / EasyTier / WireGuard 虚拟地址；防火墙入站规则应只绑定组网网卡 | 已实现 |
+| `stream.exposure_notice` | Warn | 存在高敏感宿主，但没有组网虚拟网卡，且本机有已启用的物理网卡 | 校园网 / 合租网 / 公共 Wi-Fi 下直接暴露 3389、Sunshine 端口容易被同网设备扫描；建议先用组网并限定防火墙网卡 | 已实现 |
+| `stream.client_mode` | Info | 上述宿主端口全部未开放 | 作为控制端无需开启宿主服务，状态正常；若要被控再启动 Sunshine 或开启远程桌面 | 已实现 |
 
 ## proxy — 代理 TUN 与组网冲突
 
@@ -69,6 +86,8 @@
 | `proxy.tun_detected` | Info | 发现代理 TUN | 列出网卡名和判据 | 已实现 |
 | `proxy.ts_route_ok` | OK | 所有 Tailscale 目标的 `RouteTo` 出口都是 Tailscale 网卡 | — | 已实现 |
 | `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 已实现 |
+| `proxy.mesh_route_hijacked` | **Fail** | 某个 ZeroTier / EasyTier / WireGuard 组网子网目标的出口是代理 TUN | 发往组网设备的流量被代理接管，和 Tailscale 一样需要把这些虚拟网段加入代理排除列表 | 已实现 |
+| `proxy.mesh_route_ok` | OK | 组网子网目标的 `RouteTo` 出口是对应的组网虚拟网卡 | 组网流量没有进入代理 TUN，分流正常 | 已实现 |
 | `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
