@@ -334,8 +334,10 @@ func TestAnalyzeDERPViaProxy(t *testing.T) {
 		t.Errorf("relayed_peers 证据异常：%+v", fnd.Evidence)
 	}
 	fixText := strings.Join(fnd.Fix, "\n")
-	if !strings.Contains(fixText, "PROCESS-NAME,tailscaled,DIRECT") || !strings.Contains(fixText, "tailscaled.exe,DIRECT") {
-		t.Errorf("Fix 缺少进程直连规则：%s", fixText)
+	for _, want := range []string{"PROCESS-NAME,IPNExtension,DIRECT", "PROCESS-NAME,Tailscale,DIRECT", "PROCESS-NAME,tailscaled,DIRECT", "tailscaled.exe,DIRECT", "tongle proxy-check", "clash-script"} {
+		if !strings.Contains(fixText, want) {
+			t.Errorf("Fix 缺少预期指引 %q：%s", want, fixText)
+		}
 	}
 }
 

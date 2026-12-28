@@ -374,8 +374,8 @@ func Analyze(f Facts) []finding.Finding {
 			fmt.Sprintf("Tailscale 正在走 DERP 中继，且外层中继流量可能被代理网卡 %s 二次转发", f.ProxyTUNLabel)).
 			WithDetail("当前有 %d 台设备（%s）正在走中继，而公网流量命中了代理 TUN 网卡 %s。这种“代理套 DERP”的双层隧道会放大延迟与抖动，并干扰 UDP 打洞建立直连。",
 				len(relayedPeers), strings.Join(relayedPeers, "、"), f.ProxyTUNLabel).
-			WithFix("在 Clash/mihomo/sing-box 规则中为 Tailscale 进程添加直连规则（macOS/Linux：`PROCESS-NAME,tailscaled,DIRECT`；Windows：`PROCESS-NAME,tailscaled.exe,DIRECT`）。",
-				"检查 L3 拆分路由与 TUN 排除配置，或运行 `tongle proxy` 核对代理冲突详情。").
+			WithFix("在 Clash/mihomo/sing-box 规则中为 Tailscale 进程和域名添加直连规则（macOS：`PROCESS-NAME,IPNExtension,DIRECT`、`PROCESS-NAME,Tailscale,DIRECT`；Linux/CLI：`PROCESS-NAME,tailscaled,DIRECT`；Windows：`PROCESS-NAME,tailscaled.exe,DIRECT`，并加上 `DOMAIN-SUFFIX,tailscale.com,DIRECT`）。",
+				"检查 L3 拆分路由与 TUN 排除配置：运行 `tongle proxy-check` 核对详情，或运行 `tongle proxy-check --print-override --override-format clash-script` 导出无损追加脚本 `Script.js`。").
 			WithEvidence("proxy_tun", f.ProxyTUNLabel).
 			WithEvidence("relayed_peers", strings.Join(relayedPeers, ",")))
 	}

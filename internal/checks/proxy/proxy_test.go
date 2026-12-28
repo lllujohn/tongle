@@ -402,9 +402,23 @@ func TestFakeIPActiveProbeAndNoDoubleEmit(t *testing.T) {
 		FakeIPProbeAddrs: []netip.Addr{addr("198.18.0.99")},
 	}))
 	winFix := strings.Join(gotWin["proxy.dns_fakeip_hijack"].Fix, "\n")
-	for _, want := range []string{"tailscaled.exe", "easytier-core.exe", "zerotier-one_x64.exe", "sunshine.exe"} {
+	for _, want := range []string{"tailscaled.exe", "easytier-core.exe", "zerotier-one_x64.exe", "sunshine.exe", "Moonlight.exe"} {
 		if !strings.Contains(winFix, want) {
 			t.Errorf("Windows 修复建议缺少 %q：\n%s", want, winFix)
+		}
+	}
+
+	// macOS 规则片段应包含 IPNExtension 与 clash-script 无损追加提示
+	gotMac := ids(Analyze(Facts{
+		OS:               "darwin",
+		Ifaces:           ifaces,
+		ProxyTUNs:        detectProxyTUNs(ifaces, nil),
+		FakeIPProbeAddrs: []netip.Addr{addr("198.18.0.99")},
+	}))
+	macFix := strings.Join(gotMac["proxy.dns_fakeip_hijack"].Fix, "\n")
+	for _, want := range []string{"IPNExtension", "Tailscale", "Moonlight", "clash-script"} {
+		if !strings.Contains(macFix, want) {
+			t.Errorf("macOS 修复建议缺少 %q：\n%s", want, macFix)
 		}
 	}
 

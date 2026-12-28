@@ -893,13 +893,20 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
       return {
         title: f.severity === 'warn' ? 'Outbound P2P endpoints are routed via proxy TUN' : 'Proxy split-routing verified',
         detail: cleanRedactedTokensEn(f.detail),
-        fix: preserveCodeFixes(['Bypass campus / peer subnets from proxy TUN routing.']),
+        fix: preserveCodeFixes([
+          'Windows (Clash / Mihomo): add direct process rules at the top of rules:',
+          'macOS / Linux: macOS Tailscale.app uses IPNExtension and Tailscale (CLI/Linux uses tailscaled). Add direct rules:',
+          'For Clash Verge Rev, prefer `tongle proxy-check --print-override --override-format clash-script` to append via Script.js without overwriting subscription filters; disable TUN temporarily if a sandboxed extension still hits split routes.',
+        ]),
       }
     case 'proxy.magicdns_fakeip':
       return {
         title: 'Tailscale MagicDNS may be affected by proxy Fake-IP',
-        detail: 'Add *.ts.net to your proxy fake-ip-filter list to keep MagicDNS resolution accurate.',
-        fix: preserveCodeFixes(['Add Tailscale domains to fake-ip-filter:']),
+        detail: 'Add *.ts.net and +.tailscale.com to your proxy fake-ip-filter list (prefer Script.js on Clash Verge Rev to avoid overwriting subscription filters).',
+        fix: preserveCodeFixes([
+          'Recommended (non-destructive append): run `tongle proxy-check --print-override --override-format clash-script` (or click Clash Script (.js) in L3) and paste into Clash Verge Rev Global Extend Script.js, then reactivate your profile.',
+          'Alternative (standalone Mihomo YAML): add Tailscale domains to dns.fake-ip-filter:',
+        ]),
       }
     case 'proxy.lan_captured':
       return {
@@ -1082,15 +1089,17 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
     case 'tailscale.derp_via_proxy': {
       const proxyTun = ev('proxy_tun') || 'TUN'
       const relayedPeers = ev('relayed_peers')
-      const fixes = origFix
-        .filter((raw) => raw.includes('\n') || !CJK_RE.test(raw))
-        .map((raw) => {
-          const nl = raw.indexOf('\n')
-          if (nl > 0) return `Add the following exclusion snippet to your proxy config:\n${raw.slice(nl + 1)}`
-          return cleanRedactedTokensEn(raw)
-        })
+      const fixes = origFix.map((raw, i) => {
+        const nl = raw.indexOf('\n')
+        if (nl > 0) return `Add the following exclusion snippet to your proxy config:\n${raw.slice(nl + 1)}`
+        if (!CJK_RE.test(raw)) return cleanRedactedTokensEn(raw)
+        if (i === 0) {
+          return 'Add direct rules for Tailscale processes and domains (macOS: `PROCESS-NAME,IPNExtension,DIRECT` and `PROCESS-NAME,Tailscale,DIRECT`; Linux/CLI: `PROCESS-NAME,tailscaled,DIRECT`; Windows: `PROCESS-NAME,tailscaled.exe,DIRECT`, plus `DOMAIN-SUFFIX,tailscale.com,DIRECT`).'
+        }
+        return 'Run `tongle proxy-check` to inspect L3 split routing, or `tongle proxy-check --print-override --override-format clash-script` to export a non-destructive Script.js.'
+      })
       if (fixes.length === 0) {
-        fixes.push('Exclude Tailscale DERP/control traffic from proxy TUN rules (or export the Clash Override YAML in L3), then re-run Measure RTT & DERP.')
+        fixes.push('Exclude Tailscale processes (IPNExtension on macOS) and DERP domains from proxy TUN rules (or export Clash Script (.js) in L3), then re-run Measure RTT & DERP.')
       }
       return {
         title: `DERP relay traffic routed via proxy TUN (${proxyTun})`,
@@ -1371,7 +1380,11 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
       return {
         title: `Proxy Fake-IP DNS hijack detected${fakeIp ? ` (${fakeIp})` : ''}`,
         detail: `Queries for ${domain} returned a synthetic proxy Fake-IP address instead of the real endpoint, which can disrupt peer discovery or direct mesh connectivity.`,
-        fix: preserveCodeFixes(['Add the affected domains to your proxy fake-ip-filter list:']),
+        fix: preserveCodeFixes([
+          'Add the affected domains to dns.fake-ip-filter (or append via Script.js below to avoid overwriting existing subscription lists):',
+          'Also prepend direct process and domain rules (macOS uses IPNExtension / Tailscale / Moonlight; Windows uses .exe names):',
+          'For Clash Verge Rev, prefer `tongle proxy-check --print-override --override-format clash-script` (or Clash Script (.js) in L3) to append non-destructively to Script.js, then reactivate your profile and re-run `tongle diagnose`.',
+        ]),
       }
     }
     case 'probe.udp_unreachable': {

@@ -54,56 +54,85 @@ func dynamicMeshRouteExcludeFix(prefixes []string) []string {
 // magicDNSFakeIPFix 返回修复 MagicDNS 被 fake-ip 劫持的配置建议。
 func magicDNSFakeIPFix() []string {
 	return []string{
-		`在 Clash / Mihomo 的配置文件 dns.fake-ip-filter 里加入 "+.ts.net"：
+		"推荐（无损追加，不覆盖订阅原有白名单）：在 Clash Verge Rev / Mihomo Party 中通过 `tongle proxy-check --print-override --override-format clash-script`（或 Web UI 的 L3「导出扩展脚本 (.js)」）合入全局扩展脚本 `Script.js`，保存后重新激活订阅。",
+		`备选（独立 Mihomo / 无原白名单时，直接写入配置文件 dns.fake-ip-filter）：
 dns:
   fake-ip-filter:
-    - "+.ts.net"`,
-		"如果用 Clash Verge Rev，也可以在「设置 → Clash 内核/覆写」里追加上述 fake-ip-filter，然后重启 TUN。",
+    - "+.ts.net"
+    - "+.tailscale.com"`,
 	}
 }
 
 // endpointViaTUNFix 返回外层打洞流量走代理 TUN 时的修复建议。
 func endpointViaTUNFix() []string {
 	return []string{
-		`Windows（Clash / Mihomo）可在规则最前面加一条进程直连：
+		`Windows（Clash / Mihomo）可在规则最前面加进程直连：
 rules:
-  - PROCESS-NAME,tailscaled.exe,DIRECT`,
-		"macOS 说明：如果是命令行/官方独立版可尝试 `PROCESS-NAME,tailscaled,DIRECT`；若用的是 App Store 版 Tailscale，受系统沙盒限制分流不一定生效，需要极低延迟远程桌面时可暂时关掉代理的「TUN 模式」（改用系统代理即可）。",
-		"也可把局域网直连网段（如对方设备在校园网内）确认好绕过，避免同校互连也进代理。",
+  - PROCESS-NAME,tailscaled.exe,DIRECT
+  - PROCESS-NAME,sunshine.exe,DIRECT
+  - PROCESS-NAME,Moonlight.exe,DIRECT`,
+		`macOS / Linux 说明：macOS 版 Tailscale.app 实际发包进程是 IPNExtension 与 Tailscale（独立/Linux 版为 tailscaled），可在规则最前面加入直连：
+rules:
+  - PROCESS-NAME,IPNExtension,DIRECT
+  - PROCESS-NAME,Tailscale,DIRECT
+  - PROCESS-NAME,tailscaled,DIRECT
+  - PROCESS-NAME,Moonlight,DIRECT
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT`,
+		"提示：Clash Verge Rev 建议优先用 `tongle proxy-check --print-override --override-format clash-script` 生成无损扩展脚本 `Script.js`；若沙盒扩展仍命中拆分路由且急需极低延迟串流，可暂时关闭代理「TUN 模式」（改用系统代理即可），并确认局域网直连网段已绕过。",
 	}
 }
 
 // dnsFakeIPHijackFix 返回主动探针发现 DNS fake-ip 劫持时的可复制规则片段。
 func dnsFakeIPHijackFix(goos string) []string {
-	filterSnippet := `在 Clash / Mihomo 的配置文件 dns.fake-ip-filter 里加入以下域名：
+	filterSnippet := `在 Clash / Mihomo 的配置文件 dns.fake-ip-filter 里加入以下域名（若原订阅已有大量列表，请改用下方推荐的 Script.js 无损追加）：
 dns:
   fake-ip-filter:
     - "+.ts.net"
+    - "+.tailscale.com"
     - "+.home.arpa"
     - "+.lan"
     - "+.local"
-    - "stun.*"`
+    - "stun.*"
+    - "stun.*.*"`
 
 	var procSnippet string
-	if goos == "windows" {
-		procSnippet = `同时在 rules 最前面为组网与串流进程加直连（Windows）：
+	switch goos {
+	case "windows":
+		procSnippet = `同时在 rules 最前面为组网与串流进程及域名加直连（Windows）：
 rules:
   - PROCESS-NAME,tailscaled.exe,DIRECT
   - PROCESS-NAME,easytier-core.exe,DIRECT
   - PROCESS-NAME,zerotier-one_x64.exe,DIRECT
-  - PROCESS-NAME,sunshine.exe,DIRECT`
-	} else {
-		procSnippet = `同时在 rules 最前面为组网与串流进程加直连（macOS / Linux）：
+  - PROCESS-NAME,sunshine.exe,DIRECT
+  - PROCESS-NAME,Moonlight.exe,DIRECT
+  - DOMAIN-SUFFIX,ts.net,DIRECT
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT`
+	case "darwin":
+		procSnippet = `同时在 rules 最前面为组网与串流进程及域名加直连（macOS）：
+rules:
+  - PROCESS-NAME,IPNExtension,DIRECT
+  - PROCESS-NAME,Tailscale,DIRECT
+  - PROCESS-NAME,tailscaled,DIRECT
+  - PROCESS-NAME,easytier-core,DIRECT
+  - PROCESS-NAME,zerotier-one,DIRECT
+  - PROCESS-NAME,sunshine,DIRECT
+  - PROCESS-NAME,Moonlight,DIRECT
+  - DOMAIN-SUFFIX,ts.net,DIRECT
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT`
+	default:
+		procSnippet = `同时在 rules 最前面为组网与串流进程及域名加直连（Linux）：
 rules:
   - PROCESS-NAME,tailscaled,DIRECT
   - PROCESS-NAME,easytier-core,DIRECT
   - PROCESS-NAME,zerotier-one,DIRECT
-  - PROCESS-NAME,sunshine,DIRECT`
+  - PROCESS-NAME,sunshine,DIRECT
+  - DOMAIN-SUFFIX,ts.net,DIRECT
+  - DOMAIN-SUFFIX,tailscale.com,DIRECT`
 	}
 
 	return []string{
 		filterSnippet,
 		procSnippet,
-		"修改后在 Clash Verge Rev / Mihomo 里重载配置并重启 TUN，再重跑 `tongle diagnose` 确认。",
+		"Clash Verge Rev 推荐改用 `tongle proxy-check --print-override --override-format clash-script`（或 Web UI 的 L3「导出扩展脚本 (.js)」）以无损追加到 `Script.js`，避免 `Merge.yaml` 覆盖订阅自带的 fake-ip-filter；保存后重新激活订阅 / 重启 TUN，再重跑 `tongle diagnose` 确认。",
 	}
 }

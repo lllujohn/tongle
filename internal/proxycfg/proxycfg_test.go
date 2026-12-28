@@ -320,6 +320,9 @@ func TestOverrideGenerators(t *testing.T) {
 		"\"stun.*.*\"",
 		"\"10.144.144.0/24\"",
 		"new Set(config.dns[\"fake-ip-filter\"])",
+		"nameserver-policy",
+		"https://doh.pub/dns-query",
+		"https://dns.alidns.com/dns-query",
 	} {
 		if !strings.Contains(macScript, wantSub) {
 			t.Errorf("macOS Script.js 缺少 %q：\n%s", wantSub, macScript)
