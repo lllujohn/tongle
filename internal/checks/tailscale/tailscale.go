@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +22,11 @@ import (
 
 // Config 是检查参数。
 type Config struct {
-	Ping        bool          // 是否对每台在线设备执行 tailscale ping（更准，但更慢）
-	PingTimeout time.Duration // 默认 5s
-	MaxPeers    int           // 最多 ping 几台，默认 8
+	Ping            bool          // 是否对每台在线设备执行 tailscale ping（更准，但更慢）
+	PingTimeout     time.Duration // 默认 5s
+	MaxPeers        int           // 最多 ping 几台，默认 8
+	Netcheck        bool          // 是否执行 tailscale netcheck --format=json
+	NetcheckTimeout time.Duration // 默认 6s
 }
 
 // Check 实现 engine.Check。
@@ -37,6 +40,9 @@ func New(cfg Config) *Check {
 	if cfg.MaxPeers == 0 {
 		cfg.MaxPeers = 8
 	}
+	if cfg.NetcheckTimeout <= 0 {
+		cfg.NetcheckTimeout = 6 * time.Second
+	}
 	return &Check{cfg: cfg}
 }
 
@@ -45,12 +51,16 @@ func (*Check) Title() string { return "Tailscale 连接" }
 
 // Facts 是 Analyze 需要的全部事实。
 type Facts struct {
-	NotInstalled  bool
-	Status        *tsapi.Status
-	StatusErr     error
-	Ifaces        []platform.Interface
-	PingRequested bool
-	Pings         map[string]tsapi.PingResult // key 为 peerPingKey(p)
+	NotInstalled      bool
+	Status            *tsapi.Status
+	StatusErr         error
+	Ifaces            []platform.Interface
+	PingRequested     bool
+	Pings             map[string]tsapi.PingResult // key 为 peerPingKey(p)
+	NetcheckRequested bool
+	Netcheck          *tsapi.NetcheckReport
+	NetcheckErr       error
+	ProxyTUNLabel     string
 }
 
 func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
@@ -59,56 +69,86 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		return Analyze(Facts{NotInstalled: true})
 	}
 
-	f := Facts{PingRequested: c.cfg.Ping}
+	f := Facts{
+		PingRequested:     c.cfg.Ping,
+		NetcheckRequested: c.cfg.Netcheck,
+	}
 	f.Status, f.StatusErr = tsapi.GetStatus(ctx, env.Exec, cli)
 	if ifs, ierr := env.Platform.Interfaces(ctx); ierr == nil {
 		f.Ifaces = ifs
 	}
 
-	if c.cfg.Ping && f.StatusErr == nil && f.Status != nil && f.Status.BackendState == "Running" {
-		peers := f.Status.Peers()
-		maxP := c.cfg.MaxPeers
-		if maxP <= 0 {
-			maxP = 8
-		}
-		timeout := c.cfg.PingTimeout
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
+	running := f.StatusErr == nil && f.Status != nil && f.Status.BackendState == "Running"
+	if running {
+		f.ProxyTUNLabel = detectProxyTUN(ctx, env, f.Ifaces)
+	}
 
-		f.Pings = make(map[string]tsapi.PingResult)
+	wantPing := c.cfg.Ping && running
+	wantNetcheck := c.cfg.Netcheck && running
+	if wantPing || wantNetcheck {
 		var mu sync.Mutex
 		var wg sync.WaitGroup
-		count := 0
-		for _, p := range peers {
-			if !p.Online {
-				continue
-			}
-			ips := p.IPs()
-			if len(ips) == 0 {
-				continue
-			}
-			targetIP := ips[0].String()
-			for _, ip := range ips {
-				if ip.Is4() {
-					targetIP = ip.String()
-					break
-				}
-			}
-			key := peerPingKey(p)
-			count++
-			if count > maxP {
-				break
+
+		if wantNetcheck {
+			ncTimeout := c.cfg.NetcheckTimeout
+			if ncTimeout <= 0 {
+				ncTimeout = 6 * time.Second
 			}
 			wg.Add(1)
-			go func(k, ip string) {
+			go func() {
 				defer wg.Done()
-				res := tsapi.RunPing(ctx, env.Exec, cli, ip, timeout)
+				rep, nerr := tsapi.RunNetcheck(ctx, env.Exec, cli, ncTimeout)
 				mu.Lock()
-				f.Pings[k] = res
+				f.Netcheck = rep
+				f.NetcheckErr = nerr
 				mu.Unlock()
-			}(key, targetIP)
+			}()
 		}
+
+		if wantPing {
+			peers := f.Status.Peers()
+			maxP := c.cfg.MaxPeers
+			if maxP <= 0 {
+				maxP = 8
+			}
+			timeout := c.cfg.PingTimeout
+			if timeout <= 0 {
+				timeout = 5 * time.Second
+			}
+
+			f.Pings = make(map[string]tsapi.PingResult)
+			count := 0
+			for _, p := range peers {
+				if !p.Online {
+					continue
+				}
+				ips := p.IPs()
+				if len(ips) == 0 {
+					continue
+				}
+				targetIP := ips[0].String()
+				for _, ip := range ips {
+					if ip.Is4() {
+						targetIP = ip.String()
+						break
+					}
+				}
+				key := peerPingKey(p)
+				count++
+				if count > maxP {
+					break
+				}
+				wg.Add(1)
+				go func(k, ip string) {
+					defer wg.Done()
+					res := tsapi.RunPing(ctx, env.Exec, cli, ip, timeout)
+					mu.Lock()
+					f.Pings[k] = res
+					mu.Unlock()
+				}(key, targetIP)
+			}
+		}
+
 		wg.Wait()
 	}
 
@@ -198,10 +238,14 @@ func Analyze(f Facts) []finding.Finding {
 	if len(peers) == 0 {
 		out = append(out, finding.New("tailscale.no_peers", finding.Info, "账号下还没有其他组网设备").
 			WithDetail("需要在你想连接的另一台电脑或 iPad/iPhone 上也登录同一个 Tailscale 账号。"))
+		if df, ok := derpRadarFinding(f.Netcheck); ok {
+			out = append(out, df)
+		}
 		return out
 	}
 
 	localPrefixes := activePhysicalPrefixes(f.Ifaces)
+	var relayedPeers []string
 	var idlePeers []string
 	var idlePeerNames []string
 	var offlinePeers []string
@@ -254,6 +298,7 @@ func Analyze(f Facts) []finding.Finding {
 			out = append(out, fnd)
 
 		case tsapi.ConnRelay:
+			relayedPeers = append(relayedPeers, p.Name())
 			relayDesc := tsapi.FormatDERP(relayCode)
 			if relayCode == "" && peerRelay != "" {
 				relayDesc = "同伴节点中继 (" + peerRelay + ")"
@@ -324,7 +369,166 @@ func Analyze(f Facts) []finding.Finding {
 		out = append(out, fnd)
 	}
 
+	if len(relayedPeers) > 0 && f.ProxyTUNLabel != "" {
+		out = append(out, finding.New("tailscale.derp_via_proxy", finding.Warn,
+			fmt.Sprintf("Tailscale 正在走 DERP 中继，且外层中继流量可能被代理网卡 %s 二次转发", f.ProxyTUNLabel)).
+			WithDetail("当前有 %d 台设备（%s）正在走中继，而公网流量命中了代理 TUN 网卡 %s。这种“代理套 DERP”的双层隧道会放大延迟与抖动，并干扰 UDP 打洞建立直连。",
+				len(relayedPeers), strings.Join(relayedPeers, "、"), f.ProxyTUNLabel).
+			WithFix("在 Clash/mihomo/sing-box 规则中为 Tailscale 进程添加直连规则（macOS/Linux：`PROCESS-NAME,tailscaled,DIRECT`；Windows：`PROCESS-NAME,tailscaled.exe,DIRECT`）。",
+				"检查 L3 拆分路由与 TUN 排除配置，或运行 `tongle proxy` 核对代理冲突详情。").
+			WithEvidence("proxy_tun", f.ProxyTUNLabel).
+			WithEvidence("relayed_peers", strings.Join(relayedPeers, ",")))
+	}
+
+	if df, ok := derpRadarFinding(f.Netcheck); ok {
+		out = append(out, df)
+	}
+
 	return out
+}
+
+var splitDefaultPrefixes = map[netip.Prefix]bool{
+	netip.MustParsePrefix("0.0.0.0/1"):   true,
+	netip.MustParsePrefix("128.0.0.0/1"): true,
+}
+
+func detectProxyTUN(ctx context.Context, env *engine.Env, ifaces []platform.Interface) string {
+	rt, err := env.Platform.RouteTo(ctx, netip.MustParseAddr("1.1.1.1"))
+	if err == nil {
+		if label, ok := proxyTUNLabel(ifaces, rt.Iface, rt.Gateway); ok {
+			return label
+		}
+		return ""
+	}
+	// RouteTo 返回错误（含 ErrNotImplemented / ErrUnsupported / ErrNoRoute）时回退读取路由表，
+	// 若同样失败则静默跳过。
+	table, terr := env.Platform.RouteTable(ctx, platform.IPv4)
+	if terr != nil {
+		return ""
+	}
+	for _, r := range table {
+		if !r.Dst.IsValid() || !splitDefaultPrefixes[r.Dst.Masked()] {
+			continue
+		}
+		if label, ok := proxyTUNLabel(ifaces, r.Iface, r.Gateway); ok {
+			return label
+		}
+	}
+	return ""
+}
+
+func proxyTUNLabel(ifaces []platform.Interface, name string, gw netip.Addr) (string, bool) {
+	it, found := platform.FindInterface(ifaces, name)
+	if found {
+		if platform.IsFakeIPTUN(it) || (it.Kind == platform.KindTunnel && !platform.IsMeshTunnel(it)) {
+			return it.Label(), true
+		}
+	}
+	if gw.IsValid() && netx.Classify(gw) == netx.ClassFakeIP {
+		if found {
+			return it.Label(), true
+		}
+		if name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func derpRadarFinding(rep *tsapi.NetcheckReport) (finding.Finding, bool) {
+	if rep == nil {
+		return finding.Finding{}, false
+	}
+	regions := rep.SortedRegions()
+	if len(regions) == 0 {
+		return finding.Finding{}, false
+	}
+
+	best := regions[0]
+	sev := finding.OK
+	switch {
+	case best.RTTMS > 160:
+		sev = finding.Warn
+	case best.RTTMS > 80:
+		sev = finding.Info
+	}
+
+	top3Limit := 3
+	if len(regions) < top3Limit {
+		top3Limit = len(regions)
+	}
+	top3 := make([]string, 0, top3Limit)
+	for _, r := range regions[:top3Limit] {
+		entry := fmt.Sprintf("%s (%s) %d ms", r.Name, strings.ToUpper(r.Code), r.RTTMS)
+		if r.Preferred {
+			entry += "（首选）"
+		}
+		top3 = append(top3, entry)
+	}
+
+	mappingDesc := "未知"
+	if rep.MappingVariesByDestIP != nil {
+		if *rep.MappingVariesByDestIP {
+			mappingDesc = "是（对称型倾向，打洞较难）"
+		} else {
+			mappingDesc = "否"
+		}
+	}
+
+	top6Limit := 6
+	if len(regions) < top6Limit {
+		top6Limit = len(regions)
+	}
+	csvParts := make([]string, 0, top6Limit)
+	for _, r := range regions[:top6Limit] {
+		pref := "0"
+		if r.Preferred {
+			pref = "1"
+		}
+		csvParts = append(csvParts, fmt.Sprintf("%s:%s:%d:%s", r.Code, r.Name, r.RTTMS, pref))
+	}
+
+	portmap := rep.PortmapSummary()
+	title := fmt.Sprintf("DERP 中继雷达：最优 %s（%s）%d ms", best.Name, strings.ToUpper(best.Code), best.RTTMS)
+	fnd := finding.New("tailscale.derp_radar", sev, title).
+		WithDetail("前 %d 个中继节点：%s。UDP：%s；IPv4/IPv6：%s/%s；NAT 映射变化：%s；端口映射：%s。",
+			top3Limit,
+			strings.Join(top3, "、"),
+			availText(rep.UDP),
+			availText(rep.IPv4),
+			availText(rep.IPv6),
+			mappingDesc,
+			portmap)
+
+	if rep.PreferredDERP > 0 {
+		fnd = fnd.WithEvidence("preferred_derp", strconv.Itoa(rep.PreferredDERP))
+	}
+	fnd = fnd.WithEvidence("best_derp", best.Code).
+		WithEvidence("best_rtt_ms", strconv.Itoa(best.RTTMS)).
+		WithEvidence("udp", strconv.FormatBool(rep.UDP)).
+		WithEvidence("ipv4", strconv.FormatBool(rep.IPv4)).
+		WithEvidence("ipv6", strconv.FormatBool(rep.IPv6))
+	if rep.MappingVariesByDestIP != nil {
+		fnd = fnd.WithEvidence("mapping_varies", strconv.FormatBool(*rep.MappingVariesByDestIP))
+	}
+	fnd = fnd.WithEvidence("portmap", portmap).
+		WithEvidence("derp_top_csv", strings.Join(csvParts, ","))
+
+	if best.RTTMS > 160 {
+		fnd = fnd.WithFix(
+			"优先让双端接入有线网络或公网 IPv6，尽量建立 P2P 直连以绕开高延迟 DERP 中继。",
+			"检查代理软件的 L3 直连规则（`PROCESS-NAME,tailscaled,DIRECT` / `PROCESS-NAME,tailscaled.exe,DIRECT`），避免探测和中继流量被远端代理绕路。",
+			"若经常依赖中继且校园网难以打洞，可按需使用合规国内云主机自建近距离 DERP 节点。")
+	}
+
+	return fnd, true
+}
+
+func availText(ok bool) string {
+	if ok {
+		return "可用"
+	}
+	return "不可用"
 }
 
 func notRunningFinding(st *tsapi.Status) finding.Finding {

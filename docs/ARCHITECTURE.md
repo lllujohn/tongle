@@ -29,14 +29,15 @@ tongle/
 │   ├── checks/
 │   │   ├── netinfo/              网络基础
 │   │   ├── firewall/             本机防火墙、网卡网络类别与入站策略冲突
-│   │   ├── nat/                  STUN：UDP 通不通、好不好打洞
+│   │   ├── nat/                  STUN：物理网卡绕过代理 TUN（IP_BOUND_IF/IP_UNICAST_IF/SO_BINDTODEVICE）+ 直连 DNS A + Captive Portal 探测
 │   │   ├── peer/                 设备隔离：ARP 代答 + TCP 探测
-│   │   ├── proxy/                代理 TUN 与组网路由/DNS fake-ip 冲突
-│   │   ├── tailscale/            Tailscale 直连/中继/延迟
+│   │   ├── proxy/                代理 TUN 与组网路由/DNS fake-ip 冲突 + 零隐私读取配置结构审计
+│   │   ├── tailscale/            Tailscale 直连/中继/延迟 + DERP 雷达（--netcheck）+ 代理套 DERP 告警
 │   │   ├── mesh/                 EasyTier / ZeroTier / WireGuard 异地组网
 │   │   └── stream/               本机远控与串流宿主服务自检
 │   ├── meshapi/                  EasyTier / ZeroTier CLI 只读解析封装
-│   ├── probe/                    双端 90s 带认证防放大 UDP 探针与串流处方
+│   ├── proxycfg/                 Clash Verge Rev / mihomo / sing-box 规则结构审计与最小覆写导出（不读节点/密钥）
+│   ├── probe/                    双端 90s 带认证 Cookie 防放大双向 UDP 探针（4MB 缓冲，downlink/uplink）与串流处方
 │   ├── change/                   事务化加固预览（只读）、JSON 快照与回滚引擎
 │   ├── diff/                     改前/改后两份 JSON 报告差异对比与渲染
 │   ├── report/                   文本（中文）/ JSON / 单文件交互式 HTML 渲染（含 go:embed 前端）
@@ -126,7 +127,8 @@ func Analyze(f Facts) []finding.Finding { ... } // 纯函数：所有判断逻�
 |---|---|
 | 判断"去某 IP 走哪块网卡"用 `RouteTo`（`route get` / `Find-NetRoute`），不自己读路由表 | 系统按最长前缀匹配，还有策略路由、接口作用域路由（ifscope）等细节，自己猜容易错 |
 | NAT 只分"容易打洞 / 难打洞 / UDP 不通"，不分 Full Cone 等四类 | 公网 STUN 服务器基本不支持 RFC 3489 的 CHANGE-REQUEST；Tailscale netcheck 也只看映射是否随目的地变化 |
-| STUN 测量前先检查流量是否被代理 TUN 接管 | 开着 Clash TUN 时，STUN 测到的是代理服务器的出口，结论完全错误 |
+| STUN 测量前先检查流量是否被代理 TUN 接管 | 开着 Clash TUN 时，先尝试绑定物理默认网卡（`IP_BOUND_IF` / `IP_UNICAST_IF` / `SO_BINDTODEVICE`）+ 直连 DNS `A` 查询绕过代理实测真实 NAT；无法绕过时明确提示测得的是代理出口，仅在解析失败或全无回应时执行只读 Captive Portal 探测 |
+| 代理配置审计仅解析排除规则并导出最小覆写 | `proxycfg` 不读取、不输出节点、订阅 URL 或密钥；`tongle proxy-check --print-override` / `/api/proxy/override` 仅生成通用的 `route-exclude-address`、`fake-ip-filter` 与进程直连片段 |
 | Tailscale 读 `status --json` 而不是文本 | 文本格式随版本变化；JSON 字段稳定 |
 | Windows 用 PowerShell + JSON | 中文系统的命令输出是本地化文字 |
 | 不用 emoji 时自动降级为 `[OK]` | 老式 conhost 显示不了 emoji |

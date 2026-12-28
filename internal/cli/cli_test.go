@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -517,5 +518,145 @@ func TestDiffCommandFormats(t *testing.T) {
 	saved, err := os.ReadFile(outPath)
 	if err != nil || !bytes.Equal(saved, out.Bytes()) {
 		t.Fatalf("diff -o 写入文件不一致：err=%v", err)
+	}
+}
+
+func TestBenchDirectionValidationAndDownlink(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"bench", "127.0.0.1:48921#a1b2c3d4e5f6", "--direction", "bogus"}, deps); code != ExitError {
+		t.Fatalf("非法 --direction 退出码应为 %d，得到 %d", ExitError, code)
+	}
+	if !strings.Contains(errBuf.String(), "downlink") || !strings.Contains(errBuf.String(), "uplink") {
+		t.Fatalf("非法 --direction 错误提示应说明可选值，实际：%q", errBuf.String())
+	}
+
+	ln, err := probe.Listen(context.Background(), probe.ListenConfig{
+		BindIP: "127.0.0.1",
+		Port:   0,
+		TTL:    10 * time.Second,
+		Once:   true,
+	})
+	if err != nil {
+		t.Fatalf("启动回环探针失败：%v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	code := execute([]string{"bench", ln.PrimaryCode(), "--duration", "200ms", "--json"}, deps)
+	if code != ExitOK {
+		t.Fatalf("bench 默认 downlink 回环实测失败：code=%d stderr=%s out=%s", code, errBuf.String(), out.String())
+	}
+	var rep engine.Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("bench 输出不是合法 JSON：%v\n%s", err, out.String())
+	}
+	gotDir := ""
+	for _, f := range rep.Sections[0].Findings {
+		if f.ID == "probe.stream_prescription" {
+			for _, ev := range f.Evidence {
+				if ev.Key == "direction" {
+					gotDir = ev.Value
+				}
+			}
+		}
+	}
+	if gotDir != "downlink" {
+		t.Fatalf("bench 默认方向应为 downlink，实际 %q", gotDir)
+	}
+}
+
+func TestTailscaleNetcheckPassthrough(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	var got tailscale.Config
+	deps.tsCheck = func(cfg tailscale.Config) engine.Check {
+		got = cfg
+		return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.derp_radar", finding.OK, "雷达正常")}}
+	}
+	if code := execute([]string{"tailscale", "--netcheck"}, deps); code != ExitOK {
+		t.Fatalf("tailscale --netcheck 退出码应为 %d，得到 %d（stderr=%s）", ExitOK, code, errBuf.String())
+	}
+	if !got.Netcheck {
+		t.Fatalf("tailscale --netcheck 未透传 Netcheck=true：%+v", got)
+	}
+}
+
+func TestProxyCheckPrintOverride(t *testing.T) {
+	makeDeps := func(stdout, stderr *bytes.Buffer) runtimeDeps {
+		deps := testDeps(stdout, stderr, nil, nil)
+		deps.newEnv = func(timeout time.Duration) *engine.Env {
+			return &engine.Env{
+				Platform: &platform.Fake{
+					Ifaces: []platform.Interface{
+						{Name: "utun4", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{netip.MustParsePrefix("100.101.2.3/32"), netip.MustParsePrefix("fd7a:115c:a1e0::2/128")}},
+						{Name: "easytier0", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{netip.MustParsePrefix("10.144.144.2/24"), netip.MustParsePrefix("fe80::1/64")}},
+					},
+				},
+				Exec:         sysexec.NewFake(),
+				CheckTimeout: timeout,
+			}
+		}
+		return deps
+	}
+
+	// clash-verge YAML (default), verify --redact does not corrupt CIDRs and -o saves output.
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "tongle-clash-override.yaml")
+	var out, errBuf bytes.Buffer
+	code := execute([]string{"proxy-check", "--print-override", "--redact", "-o", outPath}, makeDeps(&out, &errBuf))
+	if code != ExitOK {
+		t.Fatalf("proxy-check --print-override 失败：code=%d stderr=%s", code, errBuf.String())
+	}
+	yamlText := out.String()
+	for _, want := range []string{"route-exclude-address:", "100.64.0.0/10", "fd7a:115c:a1e0::/48", "10.144.144.0/24", "fake-ip-filter:", "PROCESS-NAME,"} {
+		if !strings.Contains(yamlText, want) {
+			t.Errorf("Clash Verge YAML 缺少 %q：\n%s", want, yamlText)
+		}
+	}
+	if strings.Contains(yamlText, "fe80::") {
+		t.Errorf("不应包含链路本地前缀 fe80::：\n%s", yamlText)
+	}
+	saved, err := os.ReadFile(outPath)
+	if err != nil || !bytes.Equal(saved, out.Bytes()) {
+		t.Fatalf("-o 输出文件与 stdout 不一致：err=%v", err)
+	}
+
+	// sing-box JSON
+	out.Reset()
+	errBuf.Reset()
+	code = execute([]string{"proxy-check", "--print-override", "--override-format", "sing-box"}, makeDeps(&out, &errBuf))
+	if code != ExitOK {
+		t.Fatalf("proxy-check sing-box 失败：code=%d stderr=%s", code, errBuf.String())
+	}
+	var doc struct {
+		Inbounds []struct {
+			Type                string   `json:"type"`
+			RouteExcludeAddress []string `json:"route_exclude_address"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("sing-box 覆写输出不是合法 JSON：%v\n%s", err, out.String())
+	}
+	if len(doc.Inbounds) != 1 || doc.Inbounds[0].Type != "tun" {
+		t.Fatalf("sing-box inbounds 异常：%+v", doc.Inbounds)
+	}
+	foundMesh := false
+	for _, p := range doc.Inbounds[0].RouteExcludeAddress {
+		if p == "10.144.144.0/24" {
+			foundMesh = true
+		}
+	}
+	if !foundMesh {
+		t.Fatalf("sing-box route_exclude_address 缺少 10.144.144.0/24：%v", doc.Inbounds[0].RouteExcludeAddress)
+	}
+
+	// invalid format
+	out.Reset()
+	errBuf.Reset()
+	if code = execute([]string{"proxy-check", "--print-override", "--override-format", "invalid"}, makeDeps(&out, &errBuf)); code != ExitError {
+		t.Fatalf("非法 --override-format 退出码应为 %d，得到 %d", ExitError, code)
 	}
 }

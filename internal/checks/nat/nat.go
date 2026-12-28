@@ -37,9 +37,12 @@ type Config struct {
 
 // Check 实现 engine.Check。
 type Check struct {
-	cfg        Config
-	prober     Prober
-	resolveIP4 func(ctx context.Context, host string) (netip.Addr, error)
+	cfg              Config
+	prober           Prober
+	resolveIP4       func(ctx context.Context, host string) (netip.Addr, error)
+	directResolveIP4 func(ctx context.Context, iface platform.Interface, host string) (netip.Addr, error)
+	boundProber      func(ctx context.Context, iface platform.Interface, targets []Target, timeout time.Duration) ([]Sample, bool, error)
+	checkPortal      func(ctx context.Context, phys *platform.Interface) PortalResult
 }
 
 // New 创建检查项。
@@ -51,9 +54,12 @@ func New(cfg Config) *Check {
 		cfg.Timeout = 2 * time.Second
 	}
 	return &Check{
-		cfg:        cfg,
-		prober:     udpProber{},
-		resolveIP4: defaultResolveIP4,
+		cfg:              cfg,
+		prober:           udpProber{},
+		resolveIP4:       defaultResolveIP4,
+		directResolveIP4: defaultDirectResolveIP4,
+		boundProber:      defaultBoundProbe,
+		checkPortal:      defaultCheckPortal,
 	}
 }
 
@@ -62,14 +68,19 @@ func (*Check) Title() string { return "NAT 与 UDP" }
 
 // Facts 是 Analyze 需要的全部事实。
 type Facts struct {
-	ViaProxy      bool
-	ProxyIface    string
-	ProxyDetail   string
-	ResolvedCount int
-	FailedHosts   []string
-	Samples       []Sample
-	LocalIPv4s    []netip.Addr
-	ProbeErr      string
+	ViaProxy        bool
+	ProxyIface      string
+	ProxyDetail     string
+	ResolvedCount   int
+	FailedHosts     []string
+	Samples         []Sample
+	LocalIPv4s      []netip.Addr
+	ProbeErr        string
+	BypassedProxy   bool
+	BypassPhysIface string
+	CaptivePortal   bool
+	PortalHost      string
+	PortalStatus    int
 }
 
 func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
@@ -90,6 +101,13 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		}
 	}
 
+	physIface, physOK := findPhysicalDefaultIface(ctx, env, ifaces)
+	canBypass := physOK && (c.boundProber != nil || isDefaultUDPProber(c.prober))
+	boundProbeFn := c.boundProber
+	if boundProbeFn == nil && isDefaultUDPProber(c.prober) {
+		boundProbeFn = defaultBoundProbe
+	}
+
 	resolve := c.resolveIP4
 	if resolve == nil {
 		resolve = defaultResolveIP4
@@ -101,6 +119,7 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 
 	seenIP := make(map[netip.Addr]bool)
 	var targets []Target
+	hitFakeIP := false
 
 	for _, raw := range c.cfg.Servers {
 		host, port := splitServerPort(raw)
@@ -114,9 +133,10 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		}
 		ip = ip.Unmap()
 		if netx.Classify(ip) == netx.ClassFakeIP {
+			hitFakeIP = true
 			f.ViaProxy = true
 			f.ProxyDetail = fmt.Sprintf("STUN 域名 %s 被解析成了代理 fake-ip 地址 %s", host, ip)
-			return Analyze(f)
+			break
 		}
 		f.ResolvedCount++
 		if !seenIP[ip] {
@@ -125,38 +145,146 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 		}
 	}
 
-	if len(targets) == 0 {
-		return Analyze(f)
-	}
-
-	// 代理污染预检：查系统实际出口网卡是不是代理 TUN。
-	for _, tgt := range targets {
-		rt, rerr := env.Platform.RouteTo(ctx, tgt.IP)
-		if rerr != nil {
-			break // ErrNotImplemented / ErrUnsupported / 无路由等，不阻塞实测
-		}
-		if iface, ok := platform.FindInterface(ifaces, rt.Iface); ok {
-			if (iface.Kind == platform.KindTunnel && !platform.IsTailscale(iface)) || platform.IsFakeIPTUN(iface) {
-				f.ViaProxy = true
-				f.ProxyIface = iface.Label()
-				f.ProxyDetail = fmt.Sprintf("发往 %s（%s）的流量当前走代理网卡 %s（匹配网段 %s）", tgt.Host, tgt.IP, iface.Label(), rt.Dst)
-				return Analyze(f)
-			}
-		} else if rt.Gateway.IsValid() && netx.Classify(rt.Gateway) == netx.ClassFakeIP {
-			f.ViaProxy = true
-			f.ProxyIface = rt.Iface
-			f.ProxyDetail = fmt.Sprintf("发往 %s（%s）的流量网关指向代理 fake-ip %s（网卡 %s）", tgt.Host, tgt.IP, rt.Gateway, rt.Iface)
+	if hitFakeIP {
+		if !canBypass || c.directResolveIP4 == nil {
 			return Analyze(f)
 		}
-		break // 第一个公网 IP 的路由即足够代表公网出口
+		bypassSeen := make(map[netip.Addr]bool)
+		var bypassTargets []Target
+		var bypassFailed []string
+		for _, raw := range c.cfg.Servers {
+			host, port := splitServerPort(raw)
+			if host == "" {
+				continue
+			}
+			ip, derr := c.directResolveIP4(ctx, physIface, host)
+			if derr != nil {
+				bypassFailed = append(bypassFailed, host)
+				continue
+			}
+			ip = ip.Unmap()
+			if netx.Classify(ip) == netx.ClassFakeIP {
+				bypassFailed = append(bypassFailed, host)
+				continue
+			}
+			if !bypassSeen[ip] {
+				bypassSeen[ip] = true
+				bypassTargets = append(bypassTargets, Target{Host: host, Port: port, IP: ip})
+			}
+		}
+		if len(bypassTargets) == 0 {
+			f.FailedHosts = bypassFailed
+			return Analyze(f)
+		}
+		samples, boundOK, berr := boundProbeFn(ctx, physIface, bypassTargets, c.cfg.Timeout)
+		if !boundOK {
+			return Analyze(f)
+		}
+		f.ViaProxy = false
+		f.BypassedProxy = true
+		f.BypassPhysIface = physIface.Label()
+		f.ProxyIface = "Fake-IP DNS"
+		f.ResolvedCount = len(bypassTargets)
+		f.FailedHosts = bypassFailed
+		f.Samples = samples
+		if berr != nil {
+			f.ProbeErr = berr.Error()
+		}
+	} else if len(targets) > 0 {
+		// 代理污染预检：查系统实际出口网卡是不是代理 TUN。
+		routeViaProxy := false
+		for _, tgt := range targets {
+			rt, rerr := env.Platform.RouteTo(ctx, tgt.IP)
+			if rerr != nil {
+				break // ErrNotImplemented / ErrUnsupported / 无路由等，不阻塞实测
+			}
+			if iface, ok := platform.FindInterface(ifaces, rt.Iface); ok {
+				if (iface.Kind == platform.KindTunnel && !platform.IsMeshTunnel(iface)) || platform.IsFakeIPTUN(iface) {
+					routeViaProxy = true
+					f.ViaProxy = true
+					f.ProxyIface = iface.Label()
+					f.ProxyDetail = fmt.Sprintf("发往 %s（%s）的流量当前走代理网卡 %s（匹配网段 %s）", tgt.Host, tgt.IP, iface.Label(), rt.Dst)
+					break
+				}
+			} else if rt.Gateway.IsValid() && netx.Classify(rt.Gateway) == netx.ClassFakeIP {
+				routeViaProxy = true
+				f.ViaProxy = true
+				f.ProxyIface = rt.Iface
+				f.ProxyDetail = fmt.Sprintf("发往 %s（%s）的流量网关指向代理 fake-ip %s（网卡 %s）", tgt.Host, tgt.IP, rt.Gateway, rt.Iface)
+				break
+			}
+			break // 第一个公网 IP 的路由即足够代表公网出口
+		}
+
+		if routeViaProxy {
+			if !canBypass {
+				return Analyze(f)
+			}
+			samples, boundOK, berr := boundProbeFn(ctx, physIface, targets, c.cfg.Timeout)
+			if !boundOK {
+				return Analyze(f)
+			}
+			f.ViaProxy = false
+			f.BypassedProxy = true
+			f.BypassPhysIface = physIface.Label()
+			f.ResolvedCount = len(targets)
+			f.Samples = samples
+			if berr != nil {
+				f.ProbeErr = berr.Error()
+			}
+		} else {
+			samples, perr := prober.Probe(ctx, targets, c.cfg.Timeout)
+			f.Samples = samples
+			if perr != nil {
+				f.ProbeErr = perr.Error()
+			}
+		}
 	}
 
-	samples, perr := prober.Probe(ctx, targets, c.cfg.Timeout)
-	f.Samples = samples
-	if perr != nil {
-		f.ProbeErr = perr.Error()
+	if !f.ViaProxy && (f.ResolvedCount == 0 || len(f.Samples) == 0) {
+		checkPortal := c.checkPortal
+		if checkPortal == nil {
+			checkPortal = defaultCheckPortal
+		}
+		var physPtr *platform.Interface
+		if physOK {
+			p := physIface
+			physPtr = &p
+		}
+		pr := checkPortal(ctx, physPtr)
+		if pr.Detected {
+			f.CaptivePortal = true
+			f.PortalHost = pr.RedirectHost
+			f.PortalStatus = pr.StatusCode
+		}
 	}
+
 	return Analyze(f)
+}
+
+func findPhysicalDefaultIface(ctx context.Context, env *engine.Env, ifaces []platform.Interface) (platform.Interface, bool) {
+	defRt, err := env.Platform.DefaultRoute(ctx, platform.IPv4)
+	if err != nil || defRt.Iface == "" {
+		return platform.Interface{}, false
+	}
+	iface, ok := platform.FindInterface(ifaces, defRt.Iface)
+	if !ok || !iface.Up || !iface.Kind.Physical() {
+		return platform.Interface{}, false
+	}
+	if _, ok := firstPhysicalIPv4(iface); !ok {
+		return platform.Interface{}, false
+	}
+	return iface, true
+}
+
+func firstPhysicalIPv4(iface platform.Interface) (netip.Addr, bool) {
+	for _, a := range iface.Addrs {
+		addr := a.Addr().Unmap()
+		if addr.Is4() && netx.Classify(addr) != netx.ClassLinkLocal {
+			return addr, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 // Analyze 纯函数根据 STUN 探测事实给出结论。规则见 docs/RULES.md 的 nat.* 条目。
@@ -172,6 +300,40 @@ func Analyze(f Facts) []finding.Finding {
 		return []finding.Finding{fnd}
 	}
 
+	var out []finding.Finding
+	if f.BypassedProxy {
+		proxyDesc := "当前系统开启了代理 TUN"
+		if f.ProxyIface != "" {
+			proxyDesc = fmt.Sprintf("当前系统开启了代理 TUN（%s）", f.ProxyIface)
+		}
+		bf := finding.New(
+			"nat.bypassed_proxy_tun",
+			finding.Info,
+			fmt.Sprintf("已通过物理网卡 %s 绕开代理 TUN 实测真实 NAT", f.BypassPhysIface),
+		).WithDetail("%s，tongle 已将 STUN UDP socket 直接绑定到物理网卡 %s，在不关闭代理的情况下实测了本地网络的真实 NAT 映射。", proxyDesc, f.BypassPhysIface).
+			WithEvidence("phys_iface", f.BypassPhysIface)
+		if f.ProxyIface != "" {
+			bf = bf.WithEvidence("proxy_iface", f.ProxyIface)
+		}
+		out = append(out, bf)
+	}
+
+	if f.CaptivePortal {
+		cf := finding.New(
+			"nat.captive_portal",
+			finding.Fail,
+			"当前网络需要先完成网页登录认证（Captive Portal）",
+		).WithDetail("当前连接的校园网或酒店 Wi-Fi 尚未完成网页认证，网络会拦截 HTTP 请求并通常一并阻断 UDP 与 STUN 探测流量，导致无法测出真实 NAT。").
+			WithFix("请先打开浏览器完成网页登录认证，确认能正常访问网页后再重新运行 tongle diagnose。")
+		if f.PortalHost != "" {
+			cf = cf.WithEvidence("portal_host", f.PortalHost)
+		}
+		if f.PortalStatus > 0 {
+			cf = cf.WithEvidence("status_code", strconv.Itoa(f.PortalStatus))
+		}
+		return append(out, cf)
+	}
+
 	if f.ResolvedCount == 0 {
 		fnd := finding.New("nat.dns_failed", finding.Warn, "所有 STUN 服务器域名都解析失败").
 			WithDetail("连不上 DNS 时无法测试 UDP 打洞能力。如果你刚连上校园网，多半是还没打开浏览器完成校园网账号登录。").
@@ -179,7 +341,7 @@ func Analyze(f Facts) []finding.Finding {
 		if len(f.FailedHosts) > 0 {
 			fnd = fnd.WithEvidence("failed_hosts", strings.Join(f.FailedHosts, ", "))
 		}
-		return []finding.Finding{fnd}
+		return append(out, fnd)
 	}
 
 	if len(f.Samples) == 0 {
@@ -193,7 +355,7 @@ func Analyze(f Facts) []finding.Finding {
 		if len(f.FailedHosts) > 0 {
 			fnd = fnd.WithEvidence("dns_failed", strings.Join(f.FailedHosts, ", "))
 		}
-		return []finding.Finding{fnd}
+		return append(out, fnd)
 	}
 
 	// 检查是不是直连公网 IPv4（无 NAT）
@@ -204,7 +366,7 @@ func Analyze(f Facts) []finding.Finding {
 				fnd := finding.New("nat.no_nat", finding.OK, "你有公网 IPv4 地址（无 NAT），直连条件极佳").
 					WithDetail("你的本机网卡 IP 和公网看到的完全一致，不需要打洞就能和别的设备直接连通。").
 					WithEvidence("public_ipv4", mappedIP.String())
-				return []finding.Finding{attachSampleEvidence(fnd, f.Samples)}
+				return append(out, attachSampleEvidence(fnd, f.Samples))
 			}
 		}
 	}
@@ -214,7 +376,7 @@ func Analyze(f Facts) []finding.Finding {
 		fnd := finding.New("nat.single_server", finding.Info, "UDP 是通的，但只有 1 台服务器有回应").
 			WithDetail("拿到了公网映射地址 %s，可以确定 UDP 没被封，但只有 1 个样本没法判断多次连接时端口会不会变。", s.Mapped).
 			WithFix("可以加 --stun 多指定几个国内 STUN 服务器（如 stun.miwifi.com:3478,stun.chat.bilibili.com:3478）再试一次。")
-		return []finding.Finding{attachSampleEvidence(fnd, f.Samples)}
+		return append(out, attachSampleEvidence(fnd, f.Samples))
 	}
 
 	// 比较 ≥2 个样本的 MappedAddr（IP + Port）是否完全一致
@@ -233,7 +395,7 @@ func Analyze(f Facts) []finding.Finding {
 	if !ipChanged && !portChanged {
 		fnd := finding.New("nat.easy", finding.OK, "UDP 畅通，NAT 容易打洞").
 			WithDetail("同一个本地端口向 %d 台不同的服务器发包，分配到的公网端口始终一致（%s）。只要对方网络不是特别严格，Tailscale 等组网工具大概率能直接打洞直连，不用绕中继。", len(f.Samples), first)
-		return []finding.Finding{attachSampleEvidence(fnd, f.Samples)}
+		return append(out, attachSampleEvidence(fnd, f.Samples))
 	}
 
 	reason := "每次连接公网端口都在变（对称型 NAT）"
@@ -247,7 +409,7 @@ func Analyze(f Facts) []finding.Finding {
 		WithFix("如果双方都有公网 IPv6，Tailscale 可以直接走 IPv6 连通，不受 IPv4 难打洞影响。",
 			"宿舍有网线口的话可以插网线再跑一次对比。",
 			"如果走官方中继太卡且你有自己的云主机，可以考虑按官方教程部署合规的私有 DERP 中继。")
-	return []finding.Finding{attachSampleEvidence(fnd, f.Samples)}
+	return append(out, attachSampleEvidence(fnd, f.Samples))
 }
 
 func attachSampleEvidence(fnd finding.Finding, samples []Sample) finding.Finding {

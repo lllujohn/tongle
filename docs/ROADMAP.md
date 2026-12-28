@@ -8,7 +8,7 @@
 ```mermaid
 flowchart LR
     A["v0.2 已落地<br/>多组网 × 多串流跨层冲突裁判<br/>Windows + macOS + Linux"] --> B["v0.3 已落地<br/>双端 90s 临时 UDP 探针<br/>实测 DF-MTU / 60fps 抖动"]
-    B --> C["v1.0 核心已落地<br/>防火墙/组网深度检查、diff 对比<br/>事务式加固预览与快照回滚"]
+    B --> C["v1.0.0 核心就绪（待发布）<br/>物理网卡绕过 STUN / 双向 UDP 探针<br/>DERP 雷达 / 覆写导出与加固回滚"]
 ```
 
 ## v0.2 — 当前落地：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要
@@ -38,8 +38,12 @@ flowchart LR
 - 根据 MTU、抖动和丢包换算**最佳串流处方**（推荐分辨率 / 帧率 / 码率、Sunshine Packet Size、RDP Shortpath 状态）；
 - 探针结果与配对码展示均支持 `--redact` 脱敏与 JSON / HTML 导出（配对口令自动脱敏为 `<口令>`）。
 
-## v1.0 — 核心已落地：事务式变更、深度检查与报告对比
+## v1.0.0 — 核心就绪（待发布）：穿透实测增强、DERP 雷达、零隐私覆写与事务式加固
 
+- **物理网卡绕过代理 TUN 的真实 STUN 与只读认证检测**：在代理 TUN / fake-ip 开启时通过 `IP_BOUND_IF` / `IP_UNICAST_IF` / `SO_BINDTODEVICE` 绑定物理默认网卡并直连发起 DNS `A` 查询实测真实 NAT；在无法解析或全无回应时执行只读 Captive Portal 检测（`nat.bypassed_proxy_tun`、`nat.captive_portal`）；
+- **双向 60fps UDP 串流探针**：`internal/probe` 升级为 4MB socket 缓冲与 Cookie 校验防放大下行推流，`tongle bench --direction downlink|uplink`（默认 `downlink`）与 Web UI 同步支持上下行实测；
+- **Tailscale DERP 延迟雷达与双层隧道告警**：`tongle tailscale --netcheck`（及 Web UI）输出最近 DERP 节点雷达摘要，并在代理 TUN 开启且对端走中继时发出 `tailscale.derp_via_proxy` 告警；
+- **零隐私读取代理配置审计与一键覆写导出**：新增 `internal/proxycfg`，仅结构化审计 Clash Verge Rev / mihomo / sing-box 的排除与过滤字段（绝不读取节点、订阅或密钥），支持 `tongle proxy-check --print-override [--override-format clash-verge|sing-box]` 与 Web UI `/api/proxy/override` 一键导出最小覆写配置；
 - 新增 `internal/checks/firewall`（`tongle firewall`）与 `internal/checks/mesh`（`tongle mesh`），并纳入 `tongle diagnose` 默认体检流水线；
 - 新增 `internal/meshapi` 只读封装 `easytier-cli` / `zerotier-cli`，以及 `proxy.dns_fakeip_hijack` 主动 fake-ip 劫持探针；
 - 新增 `internal/change`：覆盖 Windows 组网网卡类别/防火墙规则、Linux `ufw` 组网放行与 macOS 手动指引，提供 `tongle fix preview | apply | snapshots | restore`；
@@ -47,3 +51,4 @@ flowchart LR
 - 新增 `internal/diff`（`tongle diff <before.json> <after.json>`），支持终端文本、`--md` Markdown 与 `--json` 差异对比；
 - **Web UI 永久保持只读 dry-run 预览**（仅暴露 `/api/fix/preview`，无 `apply` / `restore` 接口），所有写操作仅允许在 CLI 显式确认后执行；
 - 继续遵守"不碰校园网管控"原则：只做本机合规配置，不提供任何绕过校园认证或计费的能力。
+- **发布状态**：上述代码与测试已完成集成，处于 `v1.0.0` 发布前收尾验证阶段（Release 尚未正式发布）。

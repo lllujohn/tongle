@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/lllujohn/tongle/internal/platform"
 )
 
 const (
@@ -42,6 +44,18 @@ type Prober interface {
 
 type udpProber struct{}
 
+func isDefaultUDPProber(p Prober) bool {
+	if p == nil {
+		return true
+	}
+	switch p.(type) {
+	case udpProber, *udpProber:
+		return true
+	default:
+		return false
+	}
+}
+
 func (udpProber) Probe(ctx context.Context, targets []Target, timeout time.Duration) ([]Sample, error) {
 	if len(targets) == 0 {
 		return nil, nil
@@ -51,6 +65,29 @@ func (udpProber) Probe(ctx context.Context, targets []Target, timeout time.Durat
 		return nil, fmt.Errorf("打开本地 UDP 端口失败：%w", err)
 	}
 	defer conn.Close()
+	return probeWithConn(ctx, conn, targets, timeout)
+}
+
+// defaultBoundProbe 将单个 IPv4 UDP socket 绑定到指定物理网卡后再发 STUN 探测包。
+// 绑定失败时立刻关闭 socket 并返回 boundOK=false，不发出任何数据包。
+func defaultBoundProbe(ctx context.Context, iface platform.Interface, targets []Target, timeout time.Duration) ([]Sample, bool, error) {
+	if len(targets) == 0 {
+		return nil, false, nil
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	if err != nil {
+		return nil, false, fmt.Errorf("打开本地 UDP 端口失败：%w", err)
+	}
+	if !bindUDPToInterface(conn, iface) {
+		_ = conn.Close()
+		return nil, false, nil
+	}
+	defer conn.Close()
+	samples, perr := probeWithConn(ctx, conn, targets, timeout)
+	return samples, true, perr
+}
+
+func probeWithConn(ctx context.Context, conn *net.UDPConn, targets []Target, timeout time.Duration) ([]Sample, error) {
 
 	type pending struct {
 		idx    int

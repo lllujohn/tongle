@@ -20,16 +20,20 @@ import {
   computeSummary,
   copyToClipboard,
   deriveModel,
+  findEvidence,
   I18N,
   localizeFindingForEn,
   OS_LABELS,
+  parseDerpTopCSV,
   peerPortsPlaceholder,
   sectionStats,
   sortedSections,
+  translateDerpNameEn,
   type BootstrapData,
   type FilterMode,
   type Lang,
   type PeerProfile,
+  type ProxyOverrideResponse,
   type Report,
   type Severity,
 } from '@/lib/diagnostics'
@@ -173,7 +177,8 @@ export default function App() {
   const [peerIP, setPeerIP] = useState('')
   const [peerPorts, setPeerPorts] = useState('')
   const [peerErr, setPeerErr] = useState('')
-  const [tsStatus, setTsStatus] = useState('')
+  const [tsStatus, setTsStatus] = useState<{ kind: 'idle' | 'busy' | 'done' | 'error'; msg?: string }>({ kind: 'idle' })
+  const [overrideBusy, setOverrideBusy] = useState(false)
   const [flashID, setFlashID] = useState('')
 
   const peerInputRef = useRef<HTMLInputElement>(null)
@@ -400,20 +405,43 @@ export default function App() {
   const handleTSPing = async () => {
     if (!isLive || busy) return
     setBusy(true)
-    setTsStatus(t.probeL5Busy)
+    setTsStatus({ kind: 'busy' })
     try {
-      const res = await apiPost('/api/tailscale', { ping: true, redact })
+      const res = await apiPost('/api/tailscale', { ping: true, netcheck: true, redact })
       const rep: Report = await res.json()
       setSelectedLayer(4)
       mergeSection(rep)
-      setTsStatus(t.probeL5Done)
+      setTsStatus({ kind: 'done' })
       toast.success(t.tsDone)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error'
-      setTsStatus(msg)
+      setTsStatus({ kind: 'error', msg })
       toast.error(msg)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleExportClashOverride = async () => {
+    if (!isLive || overrideBusy) return
+    setOverrideBusy(true)
+    try {
+      const res = await apiPost('/api/proxy/override', { format: 'clash-verge' })
+      const data: ProxyOverrideResponse = await res.json()
+      const blob = new Blob([data.content || ''], { type: 'text/yaml;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = data.filename || 'tongle-clash-verge-override.yaml'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      toast.success(t.exportedClashOverride)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setOverrideBusy(false)
     }
   }
 
@@ -461,6 +489,24 @@ export default function App() {
   }, [telemetry, totalFindings])
 
   const hasProbeSection = useMemo(() => sections.some((s) => s.check_id === 'probe'), [sections])
+
+  const derpRadar = useMemo(() => {
+    const tsSec = (displayReport?.sections || []).find((s) => s.check_id === 'tailscale')
+    const hit = tsSec?.findings?.find((f) => f.id === 'tailscale.derp_radar')
+    if (!hit) return null
+    const regions = parseDerpTopCSV(findEvidence(hit, 'derp_top_csv')).slice(0, 6)
+    if (regions.length === 0) return null
+    const portmapRaw = findEvidence(hit, 'portmap').trim()
+    const portmapLabel =
+      !portmapRaw || portmapRaw.toLowerCase() === 'none' || portmapRaw === '无'
+        ? t.derpPortmapNone
+        : en
+          ? cleanRedactedTokensEn(portmapRaw)
+          : portmapRaw
+    const preferredCode = (findEvidence(hit, 'preferred_derp') || '').trim().toLowerCase()
+    const maxRtt = Math.max(...regions.map((r) => r.rttMs), 40)
+    return { regions, portmapLabel, preferredCode, maxRtt }
+  }, [displayReport, en, t.derpPortmapNone])
 
   const canonicalChapters = useMemo(() => {
     const byId = new Map(sections.map((s) => [s.check_id, s]))
@@ -795,14 +841,82 @@ export default function App() {
                     {t.probeL5Title}
                   </h2>
                   <p className="mt-1 text-[13px] text-neutral-500 dark:text-neutral-400">
-                    {tsStatus || t.probeL5Desc}
+                    {tsStatus.kind === 'busy'
+                      ? t.probeL5Busy
+                      : tsStatus.kind === 'done'
+                        ? t.probeL5Done
+                        : tsStatus.kind === 'error'
+                          ? tsStatus.msg || 'Error'
+                          : t.probeL5Desc}
                   </p>
                 </div>
                 <span className="font-mono-num shrink-0 rounded-full border border-black/10 px-2.5 py-0.5 text-[11px] font-medium text-neutral-600 dark:border-white/12 dark:text-neutral-300">
                   L5
                 </span>
               </div>
-              <div className="mt-6">
+
+              {derpRadar && derpRadar.regions.length > 0 && (
+                <div className="mt-5 rounded-[18px] border border-black/[0.07] bg-black/[0.02] p-3.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-neutral-700 dark:text-neutral-300">
+                      {t.derpRadarTitle}
+                    </span>
+                    <span className="font-mono-num text-[10.5px] text-neutral-500 dark:text-neutral-400">
+                      {`${t.derpPortmap}: ${derpRadar.portmapLabel}`}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {derpRadar.regions.map((r, idx) => {
+                      const pct = Math.max(4, Math.min(100, Math.round((r.rttMs / derpRadar.maxRtt) * 100)))
+                      const isHome = r.preferred || (derpRadar.preferredCode !== '' && r.code.toLowerCase() === derpRadar.preferredCode)
+                      const isBest = idx === 0
+                      const barColor =
+                        r.rttMs > 160
+                          ? 'bg-amber-400'
+                          : (isHome || isBest) && r.rttMs <= 80
+                            ? 'bg-[#0A6CFF] dark:bg-[#78B4FF]'
+                            : 'bg-neutral-400/60 dark:bg-neutral-500/60'
+                      const city = en ? translateDerpNameEn(r.code, r.name) : r.name
+                      const rttLabel = r.rttMs % 1 === 0 ? r.rttMs.toFixed(0) : r.rttMs.toFixed(1)
+                      return (
+                        <div key={`${r.code}-${idx}`} className="flex min-w-0 items-center gap-2 text-[11px]">
+                          <span className="font-mono-num w-9 shrink-0 font-semibold uppercase text-neutral-800 dark:text-neutral-200">
+                            {r.code}
+                          </span>
+                          <span
+                            title={`${city}${isHome ? ` (${t.derpPreferred})` : r.custom ? ` (${t.derpCustom})` : ''}`}
+                            className="flex w-[72px] shrink-0 items-center gap-1 text-neutral-500 sm:w-[116px] dark:text-neutral-400"
+                          >
+                            <span className="truncate">{city}</span>
+                            {isHome && (
+                              <>
+                                <span
+                                  className="size-1.5 shrink-0 rounded-full bg-[#0A6CFF] sm:hidden dark:bg-[#78B4FF]"
+                                  aria-label={t.derpPreferred}
+                                />
+                                <span className="hidden shrink-0 text-[10px] font-medium text-[#0A6CFF] sm:inline dark:text-[#78B4FF]">
+                                  {t.derpPreferred}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]">
+                            <div
+                              className={`h-full rounded-full transition-[width] duration-300 ${barColor}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono-num w-12 shrink-0 text-right text-neutral-700 dark:text-neutral-200">
+                            {`${rttLabel} ms`}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-5">
                 <GlassButton
                   size="md"
                   tint={isDark ? 0.14 : 0.5}
@@ -950,7 +1064,17 @@ export default function App() {
                           {title}
                         </h3>
                       </div>
-                      <div className="font-mono-num flex items-center gap-3 text-[11.5px]">
+                      <div className="font-mono-num flex flex-wrap items-center gap-3 text-[11.5px]">
+                        {isLive && sec.check_id === 'proxy' && (
+                          <button
+                            type="button"
+                            disabled={overrideBusy}
+                            onClick={handleExportClashOverride}
+                            className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border border-black/14 bg-white px-3 font-sans text-[11.5px] font-medium text-neutral-800 transition-[border-color,color,background-color] hover:border-[#0A6CFF]/50 hover:text-[#0A6CFF] disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/16 dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:border-[#78B4FF]/55 dark:hover:text-[#78B4FF]"
+                          >
+                            {t.exportClashOverride}
+                          </button>
+                        )}
                         <span className={`inline-flex items-center gap-1.5 font-medium ${sevTextClass(st.worst)}`}>
                           <span className={`size-1.5 rounded-full ${sevDotClass(st.worst)}`} />
                           {st.label}

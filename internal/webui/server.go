@@ -30,8 +30,10 @@ import (
 	"github.com/lllujohn/tongle/internal/checks/tailscale"
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/netx"
 	"github.com/lllujohn/tongle/internal/platform"
 	"github.com/lllujohn/tongle/internal/probe"
+	"github.com/lllujohn/tongle/internal/proxycfg"
 	"github.com/lllujohn/tongle/internal/redact"
 	"github.com/lllujohn/tongle/internal/report"
 	"github.com/lllujohn/tongle/internal/version"
@@ -156,6 +158,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/mesh", s.withAPIAuth(s.handleMesh))
 	s.mux.HandleFunc("/api/probe/listen", s.withAPIAuth(s.handleProbeListen))
 	s.mux.HandleFunc("/api/probe/bench", s.withAPIAuth(s.handleProbeBench))
+	s.mux.HandleFunc("/api/proxy/override", s.withAPIAuth(s.handleProxyOverride))
 	s.mux.HandleFunc("/api/fix/preview", s.withAPIAuth(s.handleFixPreview))
 	s.mux.HandleFunc("/api/export-html", s.withAPIAuth(s.handleExportHTML))
 }
@@ -275,8 +278,9 @@ func (s *Server) handlePeer(w http.ResponseWriter, r *http.Request) {
 }
 
 type tailscaleReq struct {
-	Ping   bool  `json:"ping"`
-	Redact *bool `json:"redact"`
+	Ping     bool  `json:"ping"`
+	Netcheck bool  `json:"netcheck"`
+	Redact   *bool `json:"redact"`
 }
 
 func (s *Server) handleTailscale(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +295,7 @@ func (s *Server) handleTailscale(w http.ResponseWriter, r *http.Request) {
 	}
 	env := s.deps.NewEnv(s.deps.Timeout)
 	rep := engine.Run(r.Context(), env, "tailscale", []engine.Check{
-		s.deps.TSCheck(tailscale.Config{Ping: req.Ping}),
+		s.deps.TSCheck(tailscale.Config{Ping: req.Ping, Netcheck: req.Netcheck}),
 	})
 	s.writeReportJSON(w, rep, wantRedact)
 }
@@ -468,6 +472,7 @@ func (s *Server) buildProbeListenResp(ln *probe.Listener, wantRedact bool) probe
 
 type probeBenchReq struct {
 	Pairing     string `json:"pairing"`
+	Direction   string `json:"direction"`
 	DurationMS  int    `json:"duration_ms"`
 	BitrateMbps int    `json:"bitrate_mbps"`
 	Redact      *bool  `json:"redact"`
@@ -502,6 +507,15 @@ func (s *Server) handleProbeBench(w http.ResponseWriter, r *http.Request) {
 	target, err := probe.ParsePairingCode(req.Pairing)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dir := strings.ToLower(strings.TrimSpace(req.Direction))
+	switch dir {
+	case "":
+		dir = "downlink"
+	case "downlink", "uplink":
+	default:
+		writeJSONError(w, http.StatusBadRequest, `direction 必须是 "downlink" 或 "uplink"`)
 		return
 	}
 	durationMS := req.DurationMS
@@ -541,12 +555,91 @@ func (s *Server) handleProbeBench(w http.ResponseWriter, r *http.Request) {
 		webProbeBenchCheck{
 			cfg: probe.BenchConfig{
 				Target:      target,
+				Direction:   dir,
 				Duration:    time.Duration(durationMS) * time.Millisecond,
 				BitrateMbps: bitrate,
 			},
 		},
 	})
 	s.writeReportJSON(w, rep, wantRedact)
+}
+
+type proxyOverrideReq struct {
+	Format string `json:"format"`
+}
+
+type proxyOverrideResp struct {
+	Filename     string   `json:"filename"`
+	Format       string   `json:"format"`
+	MeshPrefixes []string `json:"mesh_prefixes"`
+	Content      string   `json:"content"`
+}
+
+func (s *Server) handleProxyOverride(w http.ResponseWriter, r *http.Request) {
+	var req proxyOverrideReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = "clash-verge"
+	}
+	if format != "clash-verge" && format != "sing-box" {
+		writeJSONError(w, http.StatusBadRequest, `format 必须是 "clash-verge" 或 "sing-box"`)
+		return
+	}
+
+	var ifaces []platform.Interface
+	if s.deps.NewEnv != nil {
+		if env := s.deps.NewEnv(s.deps.Timeout); env != nil && env.Platform != nil {
+			ifaces, _ = env.Platform.Interfaces(r.Context())
+		}
+	}
+	prefixes := proxycfg.NormalizeMeshPrefixes(collectMeshPrefixes(ifaces))
+
+	var filename, content string
+	if format == "sing-box" {
+		filename = "tongle-sing-box-override.json"
+		content = proxycfg.GenerateSingBoxTUNOverrideJSON(prefixes)
+	} else {
+		filename = "tongle-clash-verge-override.yaml"
+		content = proxycfg.GenerateClashVergeMergeYAML(prefixes, runtime.GOOS)
+	}
+	writeJSON(w, http.StatusOK, proxyOverrideResp{
+		Filename:     filename,
+		Format:       format,
+		MeshPrefixes: prefixes,
+		Content:      content,
+	})
+}
+
+func collectMeshPrefixes(ifaces []platform.Interface) []string {
+	var out []string
+	for _, it := range ifaces {
+		if !it.Up || !platform.IsMeshTunnel(it) {
+			continue
+		}
+		for _, p := range it.Addrs {
+			if !p.IsValid() {
+				continue
+			}
+			addr := p.Addr().Unmap()
+			bits := p.Bits()
+			if p.Addr().Is4In6() && bits >= 96 {
+				bits -= 96
+			}
+			cls := netx.Classify(addr)
+			if cls == netx.ClassLoopback || cls == netx.ClassLinkLocal || cls == netx.ClassInvalid {
+				continue
+			}
+			if bits <= 0 || (addr.Is4() && bits >= 32) || (addr.Is6() && bits >= 128) {
+				continue
+			}
+			out = append(out, netip.PrefixFrom(addr, bits).Masked().String())
+		}
+	}
+	return out
 }
 
 type fixPreviewReq struct {

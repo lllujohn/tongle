@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -29,11 +30,16 @@ const (
 	mtuTimeout    = 110 * time.Millisecond
 	mtuStep       = 8
 
-	frameInterval     = 16667 * time.Microsecond // ~60fps
 	maxBurstPktSize   = 1200
-	maxBurstPackets   = 12000
+	maxBurstPackets   = maxPacketsPerRun
 	burstDrainTimeout = 150 * time.Millisecond
 	maxFrameSamples   = 120
+
+	downlinkReqMaxTries      = 3
+	downlinkReqRetryWait     = 200 * time.Millisecond
+	downlinkHeartbeatEvery   = 350 * time.Millisecond
+	downlinkFinTailDrain     = 40 * time.Millisecond
+	downlinkOverallGraceWait = 1500 * time.Millisecond
 )
 
 var mtuCheckpoints = [...]int{548, 1200, 1364, 1444, 1472}
@@ -41,6 +47,7 @@ var mtuCheckpoints = [...]int{548, 1200, 1364, 1444, 1472}
 // BenchConfig 定义探针客户端压测参数。
 type BenchConfig struct {
 	Target         PairingTarget
+	Direction      string        // "" / "uplink"（默认）或 "downlink"
 	Duration       time.Duration // 默认 2400ms，钳制在 150ms..8s
 	BitrateMbps    int           // 默认 20，钳制在 2..50
 	PacketDropHook func(msgType uint8, wireSize int, seq uint32) bool
@@ -49,6 +56,7 @@ type BenchConfig struct {
 // BenchResult 保存一次双端 UDP 串流探针的实测结果。
 type BenchResult struct {
 	Target          string    `json:"target"`
+	Direction       string    `json:"direction"`
 	Reachable       bool      `json:"reachable"`
 	DFEnforced      bool      `json:"df_enforced"`
 	MaxPayloadBytes int       `json:"max_payload_bytes"`
@@ -81,6 +89,14 @@ type recvBurstSample struct {
 	recvBytes int
 }
 
+type recvDownlinkSample struct {
+	seq            uint32
+	frameID        uint16
+	serverSendNano int64
+	recvNano       int64
+	recvBytes      int
+}
+
 // RunBench 执行三阶段双端 UDP 探针：认证握手、DF 路径 MTU 二分探测、60fps 突发压测。
 func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 	if ctx == nil {
@@ -91,6 +107,15 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 	}
 	if err := validateToken(cfg.Target.Token); err != nil {
 		return BenchResult{}, err
+	}
+
+	direction := cfg.Direction
+	switch direction {
+	case "", "uplink":
+		direction = "uplink"
+	case "downlink":
+	default:
+		return BenchResult{}, fmt.Errorf("不支持的测速方向 %q（仅支持 uplink 或 downlink）", cfg.Direction)
 	}
 
 	duration := cfg.Duration
@@ -122,7 +147,8 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 	}
 
 	res := BenchResult{
-		Target: cfg.Target.String(),
+		Target:    cfg.Target.String(),
+		Direction: direction,
 	}
 
 	raddr := &net.UDPAddr{
@@ -134,13 +160,14 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 		return res, fmt.Errorf("创建 UDP 探针连接失败：%w", err)
 	}
 	defer conn.Close()
+	_ = conn.SetReadBuffer(udpSocketBufSize)
+	_ = conn.SetWriteBuffer(udpSocketBufSize)
 
 	res.DFEnforced = setDontFragment(conn, isIPv6)
 
-	var seq uint32
+	var seq atomic.Uint32
 	nextSeq := func() uint32 {
-		seq++
-		return seq
+		return seq.Add(1)
 	}
 	shouldDrop := func(msgType uint8, wireSize int, s uint32) bool {
 		return cfg.PacketDropHook != nil && cfg.PacketDropHook(msgType, wireSize, s)
@@ -149,18 +176,24 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 	txBuf := make([]byte, mtuMaxPayload)
 	rxBuf := make([]byte, 2048)
 
-	// Phase 0: TypeHello 认证握手（最多 3 次 × 250ms）。
+	var sessionCookie [CookieSize]byte
+	var hasCookie bool
+	var helloRTTMS float64
+	var haveHelloRTT bool
+
+	// Phase 0: TypeHello 认证握手（64B，带源地址 Cookie；最多 3 次 × 250ms）。
 	for attempt := 0; attempt < helloMaxTries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			res.ElapsedMS = time.Since(start).Milliseconds()
 			return res, err
 		}
 		s := nextSeq()
+		sentAt := time.Now()
 		pkt, err := EncodePacket(txBuf, Header{
 			Type:               TypeHello,
 			Seq:                s,
-			ClientSendUnixNano: time.Now().UnixNano(),
-		}, AckFullSize, cfg.Target.Token)
+			ClientSendUnixNano: sentAt.UnixNano(),
+		}, HelloV2Size, cfg.Target.Token)
 		if err != nil {
 			res.ElapsedMS = time.Since(start).Milliseconds()
 			return res, err
@@ -186,12 +219,19 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 			if err != nil {
 				break
 			}
-			hdr, _, err := DecodeAck(rxBuf[:n], cfg.Target.Token)
+			hdr, _, cookie, okCookie, err := DecodeHelloAckCookie(rxBuf[:n], cfg.Target.Token)
 			if err != nil {
 				continue
 			}
 			if hdr.Type == TypeHelloAck && hdr.Seq == s {
 				res.Reachable = true
+				sessionCookie = cookie
+				hasCookie = okCookie
+				helloRTTMS = time.Since(sentAt).Seconds() * 1000.0
+				if helloRTTMS < 0 {
+					helloRTTMS = 0
+				}
+				haveHelloRTT = true
 				break
 			}
 		}
@@ -203,6 +243,11 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 	if !res.Reachable {
 		res.ElapsedMS = time.Since(start).Milliseconds()
 		return res, nil
+	}
+
+	if direction == "downlink" && !hasCookie {
+		res.ElapsedMS = time.Since(start).Milliseconds()
+		return res, errors.New("对端探针版本过旧，不支持下行测速（未返回源地址 Cookie）")
 	}
 
 	// Phase 1: Path MTU 二分探测（500..1472B，检查点 + 8B 粒度二分）。
@@ -316,17 +361,22 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 		burstPktSize = AckFullSize
 	}
 
+	if direction == "downlink" {
+		if err := runDownlinkBench(ctx, conn, &res, cfg, duration, bitrate, burstPktSize, sessionCookie, helloRTTMS, haveHelloRTT, &seq, txBuf); err != nil {
+			res.ElapsedMS = time.Since(start).Milliseconds()
+			return res, err
+		}
+		res.ElapsedMS = time.Since(start).Milliseconds()
+		return res, nil
+	}
+
 	totalFrames := int(duration / frameInterval)
 	if totalFrames < 1 {
 		totalFrames = 1
 	}
-	bytesPerFrame := float64(bitrate) * 1_000_000.0 / 8.0 / 60.0
-	basePktsPerFrame := int(math.Round(bytesPerFrame / float64(burstPktSize)))
-	if basePktsPerFrame < 1 {
-		basePktsPerFrame = 1
-	}
+	basePktsPerFrame := computeBasePktsPerFrame(bitrate, burstPktSize)
 
-	burstStartSeq := seq + 1
+	burstStartSeq := seq.Load() + 1
 	var finalSent atomic.Int64
 	finalSent.Store(-1)
 	var uniqueRecvCount atomic.Int64
@@ -387,22 +437,13 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 		}
 		targetTime := burstStart.Add(time.Duration(frameID) * frameInterval)
 		if wait := time.Until(targetTime); wait > 0 {
-			timer := time.NewTimer(wait)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
+			if !sleepCtx(ctx, wait) {
 				sendErr = ctx.Err()
-			}
-			if sendErr != nil {
 				break
 			}
 		}
 
-		pktsThisFrame := basePktsPerFrame
-		if frameID%30 == 0 {
-			pktsThisFrame = int(math.Ceil(float64(basePktsPerFrame) * 1.6))
-		}
+		pktsThisFrame := framePacketCount(frameID, basePktsPerFrame)
 		if len(sent)+pktsThisFrame > maxBurstPackets {
 			pktsThisFrame = maxBurstPackets - len(sent)
 		}
@@ -410,28 +451,47 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 			break
 		}
 
-		for pktIdx := 0; pktIdx < pktsThisFrame; pktIdx++ {
-			s := nextSeq()
-			sentAt := time.Now()
-			pkt, err := EncodePacket(txBuf, Header{
-				Type:               TypeBurst,
-				Seq:                s,
-				FrameMeta:          PackFrameMeta(uint16(frameID), uint16(pktIdx)),
-				ClientSendUnixNano: sentAt.UnixNano(),
-			}, burstPktSize, cfg.Target.Token)
-			if err != nil {
-				sendErr = err
+		batches := 1
+		if pktsThisFrame >= microPaceThreshold {
+			batches = microPaceBatches
+		}
+		for b := 0; b < batches; b++ {
+			if b > 0 {
+				batchTarget := targetTime.Add(time.Duration(b) * microPaceInterval)
+				if wait := time.Until(batchTarget); wait > 0 {
+					if !sleepCtx(ctx, wait) {
+						sendErr = ctx.Err()
+						break
+					}
+				}
+			}
+			lo, hi := subBatchBounds(pktsThisFrame, b, batches)
+			for pktIdx := lo; pktIdx < hi; pktIdx++ {
+				s := nextSeq()
+				sentAt := time.Now()
+				pkt, err := EncodePacket(txBuf, Header{
+					Type:               TypeBurst,
+					Seq:                s,
+					FrameMeta:          PackFrameMeta(uint16(frameID), uint16(pktIdx)),
+					ClientSendUnixNano: sentAt.UnixNano(),
+				}, burstPktSize, cfg.Target.Token)
+				if err != nil {
+					sendErr = err
+					break
+				}
+				sent = append(sent, sentBurstMeta{
+					seq:     s,
+					frameID: uint16(frameID),
+					sentAt:  sentAt,
+				})
+				if shouldDrop(TypeBurst, len(pkt), s) {
+					continue
+				}
+				_, _ = conn.Write(pkt)
+			}
+			if sendErr != nil {
 				break
 			}
-			sent = append(sent, sentBurstMeta{
-				seq:     s,
-				frameID: uint16(frameID),
-				sentAt:  sentAt,
-			})
-			if shouldDrop(TypeBurst, len(pkt), s) {
-				continue
-			}
-			_, _ = conn.Write(pkt)
 		}
 		if sendErr != nil {
 			break
@@ -580,6 +640,417 @@ func RunBench(ctx context.Context, cfg BenchConfig) (BenchResult, error) {
 
 	res.ElapsedMS = time.Since(start).Milliseconds()
 	return res, nil
+}
+
+func runDownlinkBench(
+	ctx context.Context,
+	conn *net.UDPConn,
+	res *BenchResult,
+	cfg BenchConfig,
+	duration time.Duration,
+	bitrate int,
+	payloadBytes int,
+	cookie [CookieSize]byte,
+	helloRTTMS float64,
+	haveHelloRTT bool,
+	seq *atomic.Uint32,
+	txBuf []byte,
+) error {
+	if payloadBytes < minDownlinkPayload {
+		payloadBytes = minDownlinkPayload
+	}
+	if payloadBytes > mtuMaxPayload {
+		payloadBytes = mtuMaxPayload
+	}
+	durMS := int(duration.Milliseconds())
+	if durMS < minDownlinkDurationMS {
+		durMS = minDownlinkDurationMS
+	} else if durMS > maxDownlinkDurationMS {
+		durMS = maxDownlinkDurationMS
+	}
+
+	dlStartSeq := seq.Load() + 1
+	shouldDrop := func(msgType uint8, wireSize int, s uint32) bool {
+		return cfg.PacketDropHook != nil && cfg.PacketDropHook(msgType, wireSize, s)
+	}
+
+	var startedOnce sync.Once
+	startedCh := make(chan struct{})
+	markStarted := func() {
+		startedOnce.Do(func() {
+			close(startedCh)
+		})
+	}
+	var finOnce sync.Once
+	finCh := make(chan struct{})
+	var gotFin atomic.Bool
+	var finInfo DownlinkFin
+	var uniqueRecv atomic.Int64
+	readerDone := make(chan struct{})
+
+	var samples []recvDownlinkSample
+	var hbRTTs []float64
+
+	_ = conn.SetReadDeadline(time.Time{})
+	go func() {
+		defer close(readerDone)
+		localBuf := make([]byte, 2048)
+		seen := make(map[uint32]bool)
+		for {
+			n, err := conn.Read(localBuf)
+			if err != nil {
+				return
+			}
+			recvAt := time.Now()
+			hdr, err := DecodeHeader(localBuf[:n], cfg.Target.Token)
+			if err != nil {
+				continue
+			}
+			switch hdr.Type {
+			case TypeDownlinkData:
+				if seen[hdr.Seq] {
+					continue
+				}
+				seen[hdr.Seq] = true
+				frameID, _ := UnpackFrameMeta(hdr.FrameMeta)
+				samples = append(samples, recvDownlinkSample{
+					seq:            hdr.Seq,
+					frameID:        frameID,
+					serverSendNano: hdr.ClientSendUnixNano,
+					recvNano:       recvAt.UnixNano(),
+					recvBytes:      n,
+				})
+				uniqueRecv.Add(1)
+				markStarted()
+			case TypeHelloAck:
+				if hdr.Seq >= dlStartSeq {
+					if hdr.ClientSendUnixNano > 0 {
+						rttMS := float64(recvAt.UnixNano()-hdr.ClientSendUnixNano) / 1e6
+						if rttMS >= 0 {
+							hbRTTs = append(hbRTTs, rttMS)
+						}
+					}
+					markStarted()
+				}
+			case TypeDownlinkFin:
+				_, fin, err := DecodeDownlinkFin(localBuf[:n], cfg.Target.Token)
+				if err != nil {
+					continue
+				}
+				finOnce.Do(func() {
+					finInfo = fin
+					gotFin.Store(true)
+					close(finCh)
+				})
+				markStarted()
+			}
+		}
+	}()
+
+	req := DownlinkReq{
+		Cookie:       cookie,
+		DurationMS:   uint16(durMS),
+		BitrateMbps:  uint16(bitrate),
+		PayloadBytes: uint16(payloadBytes),
+	}
+
+	started := false
+	for attempt := 0; attempt < downlinkReqMaxTries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			_ = conn.SetReadDeadline(time.Now())
+			<-readerDone
+			return err
+		}
+		s := seq.Add(1)
+		pkt, err := EncodeDownlinkReq(txBuf, Header{
+			Seq:                s,
+			ClientSendUnixNano: time.Now().UnixNano(),
+		}, req, cfg.Target.Token)
+		if err != nil {
+			_ = conn.SetReadDeadline(time.Now())
+			<-readerDone
+			return err
+		}
+		if !shouldDrop(TypeDownlinkReq, len(pkt), s) {
+			_, _ = conn.Write(pkt)
+		}
+
+		timer := time.NewTimer(downlinkReqRetryWait)
+		select {
+		case <-startedCh:
+			timer.Stop()
+			started = true
+		case <-ctx.Done():
+			timer.Stop()
+			_ = conn.SetReadDeadline(time.Now())
+			<-readerDone
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if started {
+			break
+		}
+	}
+
+	totalFrames := int(time.Duration(durMS) * time.Millisecond / frameInterval)
+	if totalFrames < 1 {
+		totalFrames = 1
+	}
+	basePktsPerFrame := computeBasePktsPerFrame(bitrate, payloadBytes)
+	expectedPkts := 0
+	for fid := 0; fid < totalFrames; fid++ {
+		expectedPkts += framePacketCount(fid, basePktsPerFrame)
+	}
+	if expectedPkts > maxPacketsPerRun {
+		expectedPkts = maxPacketsPerRun
+	}
+
+	if !started {
+		_ = conn.SetReadDeadline(time.Now())
+		<-readerDone
+		res.SentPackets = expectedPkts
+		res.RecvPackets = 0
+		res.LossPct = 100.0
+		byeSeq := seq.Add(1)
+		if byePkt, err := EncodePacket(txBuf, Header{
+			Type:               TypeBye,
+			Seq:                byeSeq,
+			ClientSendUnixNano: time.Now().UnixNano(),
+		}, HeaderSize, cfg.Target.Token); err == nil && !shouldDrop(TypeBye, len(byePkt), byeSeq) {
+			_, _ = conn.Write(byePkt)
+		}
+		return nil
+	}
+
+	// 启动下行保活心跳协程（每 350ms 发送一次 56B 心跳，用于服务端存活判定与实时 RTT 采样）。
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	hbDone := make(chan struct{})
+	go func() {
+		defer close(hbDone)
+		var hbBuf [DownlinkHeartbeatSize]byte
+		sendHB := func() {
+			s := seq.Add(1)
+			pkt, err := EncodeDownlinkHeartbeat(hbBuf[:], Header{
+				Seq:                s,
+				ClientSendUnixNano: time.Now().UnixNano(),
+			}, cookie, cfg.Target.Token)
+			if err == nil && !shouldDrop(TypeDownlinkHeartbeat, len(pkt), s) {
+				_, _ = conn.Write(pkt)
+			}
+		}
+		sendHB()
+		ticker := time.NewTicker(downlinkHeartbeatEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-ticker.C:
+				sendHB()
+			}
+		}
+	}()
+
+	overallTimer := time.NewTimer(time.Duration(durMS)*time.Millisecond + downlinkOverallGraceWait)
+	var waitErr error
+	select {
+	case <-finCh:
+		overallTimer.Stop()
+	case <-ctx.Done():
+		overallTimer.Stop()
+		waitErr = ctx.Err()
+	case <-overallTimer.C:
+	}
+
+	if waitErr == nil && gotFin.Load() {
+		target := int64(finInfo.TotalSentPackets)
+		if target > 0 && uniqueRecv.Load() < target {
+			drainDeadline := time.Now().Add(downlinkFinTailDrain)
+			for uniqueRecv.Load() < target && time.Now().Before(drainDeadline) {
+				if !sleepCtx(ctx, 2*time.Millisecond) {
+					waitErr = ctx.Err()
+					break
+				}
+			}
+		}
+	}
+
+	hbCancel()
+	<-hbDone
+	_ = conn.SetReadDeadline(time.Now())
+	<-readerDone
+
+	if waitErr != nil {
+		return waitErr
+	}
+
+	// 尽力发送 TypeBye 通知服务端收尾。
+	byeSeq := seq.Add(1)
+	if byePkt, err := EncodePacket(txBuf, Header{
+		Type:               TypeBye,
+		Seq:                byeSeq,
+		ClientSendUnixNano: time.Now().UnixNano(),
+	}, HeaderSize, cfg.Target.Token); err == nil && !shouldDrop(TypeBye, len(byePkt), byeSeq) {
+		_, _ = conn.Write(byePkt)
+	}
+
+	// 汇总下行统计指标（此时 reader/hb 已退出，无并发访问）。
+	type frameWindow struct {
+		firstSendNano int64
+		lastRecvNano  int64
+	}
+	frameWindows := make(map[uint16]frameWindow)
+	var maxSeqSeen uint32
+	var reorderCount int
+	var jitter float64
+	var prevSample recvDownlinkSample
+	var havePrev bool
+	var totalRecvBytes int64
+	var firstRecvNano int64
+	var lastRecvNano int64
+
+	for _, s := range samples {
+		totalRecvBytes += int64(s.recvBytes)
+		if firstRecvNano == 0 || s.recvNano < firstRecvNano {
+			firstRecvNano = s.recvNano
+		}
+		if s.recvNano > lastRecvNano {
+			lastRecvNano = s.recvNano
+		}
+		if havePrev {
+			recvDeltaMS := float64(s.recvNano-prevSample.recvNano) / 1e6
+			sendDeltaMS := float64(s.serverSendNano-prevSample.serverSendNano) / 1e6
+			diff := math.Abs(recvDeltaMS - sendDeltaMS)
+			jitter += (diff - jitter) / 16.0
+		}
+		prevSample = s
+		havePrev = true
+
+		if s.seq < maxSeqSeen {
+			reorderCount++
+		} else {
+			maxSeqSeen = s.seq
+		}
+
+		fw, exists := frameWindows[s.frameID]
+		if !exists {
+			frameWindows[s.frameID] = frameWindow{
+				firstSendNano: s.serverSendNano,
+				lastRecvNano:  s.recvNano,
+			}
+		} else {
+			if s.serverSendNano < fw.firstSendNano {
+				fw.firstSendNano = s.serverSendNano
+			}
+			if s.recvNano > fw.lastRecvNano {
+				fw.lastRecvNano = s.recvNano
+			}
+			frameWindows[s.frameID] = fw
+		}
+	}
+
+	sentTotal := expectedPkts
+	if gotFin.Load() && finInfo.TotalSentPackets > 0 {
+		sentTotal = int(finInfo.TotalSentPackets)
+	} else if int(maxSeqSeen) > sentTotal {
+		sentTotal = int(maxSeqSeen)
+	}
+
+	res.SentPackets = sentTotal
+	res.RecvPackets = len(samples)
+	if res.SentPackets > 0 {
+		loss := float64(res.SentPackets-res.RecvPackets) / float64(res.SentPackets) * 100.0
+		if loss < 0 {
+			loss = 0
+		} else if loss > 100 {
+			loss = 100
+		}
+		res.LossPct = loss
+	}
+	if res.RecvPackets > 0 {
+		res.ReorderPct = float64(reorderCount) / float64(res.RecvPackets) * 100.0
+	}
+	res.JitterMS = jitter
+
+	if len(samples) > 0 {
+		span := time.Duration(durMS) * time.Millisecond
+		if gotFin.Load() && finInfo.ActualDurationMS > 0 {
+			span = time.Duration(finInfo.ActualDurationMS) * time.Millisecond
+		}
+		if lastRecvNano > firstRecvNano {
+			recvSpan := time.Duration(lastRecvNano - firstRecvNano)
+			if recvSpan > span {
+				span = recvSpan
+			}
+		}
+		if span < frameInterval {
+			span = frameInterval
+		}
+		res.AchievedMbps = float64(totalRecvBytes*8) / span.Seconds() / 1_000_000.0
+	}
+
+	// 计算无时钟偏移的 FrameRTTMS：oneWayDelta - minOneWayDelta + baseRTTMS。
+	baseRTTMS := 0.0
+	haveBase := false
+	if haveHelloRTT {
+		baseRTTMS = helloRTTMS
+		haveBase = true
+	}
+	for _, r := range hbRTTs {
+		if !haveBase || r < baseRTTMS {
+			baseRTTMS = r
+			haveBase = true
+		}
+	}
+
+	var rttSeries []float64
+	if len(frameWindows) > 0 {
+		frameIDs := make([]int, 0, len(frameWindows))
+		for fid := range frameWindows {
+			frameIDs = append(frameIDs, int(fid))
+		}
+		sort.Ints(frameIDs)
+
+		oneWayDeltas := make([]float64, len(frameIDs))
+		minOneWay := 0.0
+		for i, fid := range frameIDs {
+			fw := frameWindows[uint16(fid)]
+			d := float64(fw.lastRecvNano-fw.firstSendNano) / 1e6
+			oneWayDeltas[i] = d
+			if i == 0 || d < minOneWay {
+				minOneWay = d
+			}
+		}
+
+		rawFrames := make([]float64, len(frameIDs))
+		for i, d := range oneWayDeltas {
+			v := (d - minOneWay) + baseRTTMS
+			if v < 0 {
+				v = 0
+			}
+			rawFrames[i] = v
+		}
+		res.FrameRTTMS = downsampleMax(rawFrames, maxFrameSamples)
+		rttSeries = rawFrames
+	} else {
+		rttSeries = append([]float64(nil), hbRTTs...)
+		if len(rttSeries) == 0 && haveHelloRTT {
+			rttSeries = []float64{helloRTTMS}
+		}
+	}
+
+	if len(rttSeries) > 0 {
+		sorted := make([]float64, len(rttSeries))
+		copy(sorted, rttSeries)
+		sort.Float64s(sorted)
+		res.RTTMinMS = sorted[0]
+		res.RTTP50MS = percentile(sorted, 0.50)
+		res.RTTP95MS = percentile(sorted, 0.95)
+		res.RTTP99MS = percentile(sorted, 0.99)
+		res.RTTMaxMS = sorted[len(sorted)-1]
+	}
+
+	return nil
 }
 
 func percentile(sorted []float64, p float64) float64 {

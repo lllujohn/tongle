@@ -2,8 +2,11 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/lllujohn/tongle/internal/finding"
 	"github.com/lllujohn/tongle/internal/netx"
 	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/proxycfg"
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
@@ -440,5 +444,175 @@ func TestFakeIPActiveProbeAndNoDoubleEmit(t *testing.T) {
 	_ = cNoTUN.Run(context.Background(), envNoTUN)
 	if len(queried) != 0 {
 		t.Fatalf("无代理 TUN 时不应发起 fake-ip 主动探针，实际查询：%v", queried)
+	}
+}
+
+func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
+	ifaces := []platform.Interface{
+		{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
+		{Name: "utun1024", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/16")}},
+		{Name: "utun4", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("100.101.1.2/32")}},
+	}
+	secrets := []string{
+		"secret.node.example",
+		"SUPER_SECRET_PASS",
+		"SECRET_UUID_9999",
+		"https://sub.secret.example/token_abc123",
+		"token_abc123",
+		"ADMIN_SECRET_42",
+	}
+	assertClean := func(t *testing.T, fs []finding.Finding, extraForbidden ...string) {
+		t.Helper()
+		raw, err := json.Marshal(fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, sec := range append(append([]string(nil), secrets...), extraForbidden...) {
+			if sec != "" && strings.Contains(text, sec) {
+				t.Fatalf("Analyze 输出泄露了敏感信息 %q：\n%s", sec, text)
+			}
+		}
+	}
+
+	// 1. 通过真实 fixture 跑 DiscoverAndAudit + Check.Run，验证缺项告警与零泄漏。
+	dir := filepath.Join(t.TempDir(), "io.github.clash-verge-rev.clash-verge-rev")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureBytes, err := os.ReadFile(filepath.Join("..", "..", "proxycfg", "testdata", "mihomo_partial.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "clash-verge.yaml")
+	if err := os.WriteFile(cfgPath, fixtureBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	auditCalls := 0
+	c := &Check{
+		lookupIP4: func(context.Context, string) ([]netip.Addr, error) { return nil, nil },
+		auditConfig: func() (*proxycfg.AuditSummary, error) {
+			auditCalls++
+			return proxycfg.DiscoverAndAudit("darwin", "", []string{dir})
+		},
+	}
+	env := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: ifaces,
+			RoutesTo: map[netip.Addr]platform.Route{
+				netx.MagicDNS: {Dst: pfx("100.64.0.0/10"), Iface: "utun4"},
+			},
+		},
+		Exec: sysexec.NewFake(),
+	}
+	fs := c.Run(context.Background(), env)
+	if auditCalls != 1 {
+		t.Fatalf("存在代理 TUN 时应调用一次 auditConfig，实际 %d 次", auditCalls)
+	}
+	assertClean(t, fs, dir, cfgPath, "clash-verge.yaml")
+	got := ids(fs)
+	miss, ok := got["proxy.config_missing_excludes"]
+	if !ok || miss.Severity != finding.Warn {
+		t.Fatalf("应命中 proxy.config_missing_excludes(Warn)：%v", got)
+	}
+	if !strings.Contains(miss.Title, "Clash Verge Rev") || !strings.Contains(miss.Title, "2 项") {
+		t.Errorf("标题不符合预期：%s", miss.Title)
+	}
+	evidenceMap := func(f finding.Finding) map[string]string {
+		m := make(map[string]string, len(f.Evidence))
+		for _, ev := range f.Evidence {
+			m[ev.Key] = ev.Value
+		}
+		return m
+	}
+	missEv := evidenceMap(miss)
+	for _, want := range []string{"+.ts.net", "stun.*"} {
+		if !strings.Contains(miss.Detail, want) {
+			t.Errorf("detail 缺少 %q：%s", want, miss.Detail)
+		}
+		if !strings.Contains(missEv["missing_excludes"], want) {
+			t.Errorf("evidence.missing_excludes 缺少 %q：%v", want, miss.Evidence)
+		}
+	}
+	if missEv["client"] != "Clash Verge Rev" || missEv["tun_stack"] != "mixed" {
+		t.Errorf("evidence 不符合预期：%v", miss.Evidence)
+	}
+	if !strings.Contains(strings.Join(miss.Fix, "\n"), "route-exclude-address:") {
+		t.Errorf("Fix 应包含 Merge YAML 片段：%v", miss.Fix)
+	}
+
+	// 2. 完整配置（含超网 100.0.0.0/8 覆盖 100.64.0.0/10、EasyTier 子网、fake-ip-filter）不应报缺项。
+	completeFS := Analyze(Facts{
+		OS:           "darwin",
+		Ifaces:       ifaces,
+		ProxyTUNs:    detectProxyTUNs(ifaces, nil),
+		HasTailscale: true,
+		TailscaleIfs: []platform.Interface{ifaces[2]},
+		ExtraMeshChecks: []ExtraMeshCheck{
+			{MeshName: "EasyTier", Prefix: pfx("10.144.144.0/24")},
+		},
+		ConfigAudit: &proxycfg.AuditSummary{
+			ClientName:      "Clash Verge Rev",
+			Format:          "mihomo-yaml",
+			TUNStack:        "gvisor",
+			RouteExcludes:   []string{"100.0.0.0/8", "10.144.144.0/24"},
+			DNSEnhancedMode: "fake-ip",
+			FakeIPFilters:   []string{"+.tailscale.com", "+.stun.*"},
+		},
+	})
+	if _, exists := ids(completeFS)["proxy.config_missing_excludes"]; exists {
+		t.Fatalf("完整排除配置不应报 proxy.config_missing_excludes：%v", completeFS)
+	}
+
+	// 3. 部分缺失（缺 EasyTier 子网和 stun.*）+ sing-box JSON 覆写片段验证。
+	partialSB := Analyze(Facts{
+		OS:           "linux",
+		Ifaces:       ifaces,
+		ProxyTUNs:    detectProxyTUNs(ifaces, nil),
+		HasTailscale: true,
+		TailscaleIfs: []platform.Interface{ifaces[2]},
+		ExtraMeshChecks: []ExtraMeshCheck{
+			{MeshName: "EasyTier", Prefix: pfx("10.144.144.0/24")},
+		},
+		ConfigAudit: &proxycfg.AuditSummary{
+			ClientName:      "sing-box",
+			Format:          "sing-box-json",
+			TUNStack:        "system",
+			RouteExcludes:   []string{"100.64.0.0/10"},
+			DNSEnhancedMode: "fake-ip",
+			FakeIPFilters:   []string{"*.ts.net"},
+		},
+	})
+	assertClean(t, partialSB)
+	sbMiss, ok := ids(partialSB)["proxy.config_missing_excludes"]
+	if !ok || sbMiss.Severity != finding.Warn {
+		t.Fatalf("sing-box 部分缺失应报 Warn：%v", partialSB)
+	}
+	if !strings.Contains(sbMiss.Detail, "10.144.144.0/24") || !strings.Contains(sbMiss.Detail, "stun.*") {
+		t.Errorf("detail 应列出 10.144.144.0/24 和 stun.*：%s", sbMiss.Detail)
+	}
+	sbMissEv := evidenceMap(sbMiss)
+	if strings.Contains(sbMissEv["missing_excludes"], "100.64.0.0/10") || strings.Contains(sbMissEv["missing_excludes"], "+.ts.net") {
+		t.Errorf("已覆盖的项不应出现在 missing_excludes：%v", sbMiss.Evidence)
+	}
+	fixJoin := strings.Join(sbMiss.Fix, "\n")
+	if !strings.Contains(fixJoin, `"route_exclude_address"`) || !strings.Contains(fixJoin, "10.144.144.0/24") {
+		t.Errorf("sing-box Fix 应附带 JSON 覆写片段：%s", fixJoin)
+	}
+
+	// 4. 无代理 TUN 时不应调用 auditConfig。
+	auditCalls = 0
+	noTUNEnv := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: []platform.Interface{
+				{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
+			},
+		},
+		Exec: sysexec.NewFake(),
+	}
+	_ = c.Run(context.Background(), noTUNEnv)
+	if auditCalls != 0 {
+		t.Fatalf("无代理 TUN 时不应调用 auditConfig，实际 %d 次", auditCalls)
 	}
 }

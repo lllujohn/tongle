@@ -13,6 +13,7 @@ import {
 
 type LabTab = 'bench' | 'listen'
 type BitratePreset = '15' | '30' | '50'
+type ProbeDirection = 'downlink' | 'uplink'
 
 export interface StreamLabDeckProps {
   isLive: boolean
@@ -43,6 +44,7 @@ interface ProbeMetrics {
   achievedMbps: string
   recommendedMbps: string
   recommendedRes: string
+  direction: string
   samples: number[]
 }
 
@@ -63,6 +65,7 @@ function readProbeMetrics(section: Section | undefined): ProbeMetrics {
     achievedMbps: '',
     recommendedMbps: '',
     recommendedRes: '',
+    direction: '',
     samples: [],
   }
   if (!section || !Array.isArray(section.findings)) return empty
@@ -103,6 +106,7 @@ function readProbeMetrics(section: Section | undefined): ProbeMetrics {
     achievedMbps: ev('achieved_mbps'),
     recommendedMbps: ev('recommended_mbps'),
     recommendedRes: ev('recommended_res'),
+    direction: ev('direction').toLowerCase(),
     samples,
   }
 }
@@ -115,12 +119,14 @@ function fmtNum(raw: string, suffix = ''): string {
 function FrameOscilloscope({
   samples,
   p99Raw,
+  direction,
   isDark,
   lang,
   motionPaused,
 }: {
   samples: number[]
   p99Raw: string
+  direction: string
   isDark: boolean
   lang: Lang
   motionPaused: boolean
@@ -198,7 +204,7 @@ function FrameOscilloscope({
   return (
     <div className="rounded-[20px] border border-black/[0.08] bg-black/[0.02] p-4 dark:border-white/[0.08] dark:bg-[#06070A]">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`size-1.5 rounded-full bg-[#0A6CFF] dark:bg-[#78B4FF] ${
               motionPaused ? '' : 'tongle-beacon-ring'
@@ -207,6 +213,17 @@ function FrameOscilloscope({
           <span className="text-[12px] font-medium tracking-[0.02em] text-neutral-800 dark:text-neutral-200">
             {t.probeOscTitle}
           </span>
+          {(direction === 'downlink' || direction === 'uplink') && (
+            <span
+              className={`font-mono-num inline-flex h-5 items-center rounded-full border px-2 text-[10.5px] font-medium ${
+                direction === 'downlink'
+                  ? 'border-[#0A6CFF]/30 bg-[#0A6CFF]/10 text-[#0A6CFF] dark:border-[#78B4FF]/35 dark:bg-[#78B4FF]/12 dark:text-[#78B4FF]'
+                  : 'border-black/12 bg-black/[0.04] text-neutral-700 dark:border-white/14 dark:bg-white/[0.06] dark:text-neutral-200'
+              }`}
+            >
+              {direction === 'downlink' ? t.probeDirDownTag : t.probeDirUpTag}
+            </span>
+          )}
         </div>
         <span className="font-mono-num text-[11px] text-neutral-500 dark:text-neutral-400">
           {t.probeOscSamples(samples.length)}
@@ -404,6 +421,7 @@ export function StreamLabDeck({
 
   const [pairing, setPairing] = useState('')
   const [bitrate, setBitrate] = useState<BitratePreset>('30')
+  const [direction, setDirection] = useState<ProbeDirection>('downlink')
   const [benchBusy, setBenchBusy] = useState(false)
   const [benchErr, setBenchErr] = useState('')
 
@@ -509,6 +527,7 @@ export function StreamLabDeck({
         pairing: trimmed,
         duration_ms: 4000,
         bitrate_mbps: Number(bitrate),
+        direction,
         redact,
       })
       const rep: Report = await res.json()
@@ -720,21 +739,36 @@ export function StreamLabDeck({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <GlassTabs
-                  aria-label={t.probeBitrateAria}
-                  size={isNarrow ? 'sm' : 'md'}
-                  value={bitrate}
-                  onValueChange={(v) => setBitrate(v as BitratePreset)}
-                  options={[
-                    { value: '15', label: '15M' },
-                    { value: '30', label: '30M' },
-                    { value: '50', label: '50M' },
-                  ]}
-                />
+                <div className="no-scrollbar max-w-full overflow-x-auto">
+                  <GlassTabs
+                    aria-label={t.probeDirAria}
+                    size={isNarrow ? 'sm' : 'md'}
+                    value={direction}
+                    onValueChange={(v) => setDirection(v as ProbeDirection)}
+                    options={[
+                      { value: 'downlink', label: t.probeDirDownlink },
+                      { value: 'uplink', label: t.probeDirUplink },
+                    ]}
+                  />
+                </div>
+
+                <div className="no-scrollbar max-w-full overflow-x-auto">
+                  <GlassTabs
+                    aria-label={t.probeBitrateAria}
+                    size={isNarrow ? 'sm' : 'md'}
+                    value={bitrate}
+                    onValueChange={(v) => setBitrate(v as BitratePreset)}
+                    options={[
+                      { value: '15', label: '15M' },
+                      { value: '30', label: '30M' },
+                      { value: '50', label: '50M' },
+                    ]}
+                  />
+                </div>
 
                 <GlassButton
                   type="submit"
-                  size="md"
+                  size={isNarrow ? 'sm' : 'md'}
                   material="tinted"
                   disabled={benchBusy}
                   className="bg-neutral-950 text-white dark:bg-white dark:text-neutral-950"
@@ -820,6 +854,7 @@ export function StreamLabDeck({
                   <FrameOscilloscope
                     samples={metrics.samples}
                     p99Raw={metrics.rttP99}
+                    direction={metrics.direction}
                     isDark={isDark}
                     lang={lang}
                     motionPaused={motionPaused}

@@ -32,7 +32,9 @@
 
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
-| `nat.via_proxy` | Warn | STUN 服务器 IP 的 `RouteTo` 出口是代理 TUN，或域名解析到 `198.18.0.0/15` | **测量结果无效**（测到的是代理出口），不再给 NAT 结论；建议关掉 TUN 再测一次，或看"代理冲突" | 已实现 |
+| `nat.via_proxy` | Warn | STUN 服务器 IP 的 `RouteTo` 出口是代理 TUN，或域名解析到 `198.18.0.0/15`（且无法通过物理网卡直连绕过） | **测量结果无效**（测到的是代理出口），不再给 NAT 结论；建议关掉 TUN 再测一次，或看"代理冲突" | 已实现 |
+| `nat.bypassed_proxy_tun` | Info | 检测到代理 TUN 或 DNS fake-ip 时，成功通过物理默认网卡绑定 socket（`IP_BOUND_IF` / `IP_UNICAST_IF` / `SO_BINDTODEVICE`）及直连 DNS `A` 查询绕过代理 TUN | 无需关闭代理即可测得本地网络真实 NAT，具体结论见紧随其后的 `nat.*` 条目 | 已实现 |
+| `nat.captive_portal` | Fail | 未走代理且 STUN 域名解析失败或无回应时，只读 HTTP 探测检测到 Captive Portal 认证拦截/跳转 | 当前校园网或酒店 Wi-Fi 尚未完成网页登录认证；打开浏览器完成认证后再重跑 `tongle diagnose` | 已实现 |
 | `nat.dns_failed` | Warn | 所有 STUN 域名都解析失败 | 检查 DNS / 是否已完成校园网认证 | 已实现 |
 | `nat.udp_blocked` | Fail | 能解析但所有服务器都没回应 | UDP 被挡：组网工具只能走中继（TCP/HTTPS），延迟高；属于学校策略，tongle 不提供绕过方法 | 已实现 |
 | `nat.no_nat` | OK | 映射地址 == 本机网卡地址 | 你有公网 IPv4，非常好连 | 已实现 |
@@ -91,6 +93,7 @@
 | `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
 | `proxy.dns_fakeip_hijack` | Warn | 未触发 `proxy.magicdns_fakeip` 且存在代理 TUN 时，主动探测 `tongle-fakeip-probe.ts.net` 返回 `198.18.0.0/15` 地址 | 在 `fake-ip-filter` 中加入 `+.ts.net`、`+.home.arpa`、`+.lan`、`+.local`、`stun.*`，并将组网 / 串流进程加入 `PROCESS-NAME,...,DIRECT`（Windows 用 `.exe` 进程名） | 已实现 |
+| `proxy.config_missing_excludes` | Warn | 检测到代理 TUN 且结构化审计本地 Clash Verge Rev / mihomo / sing-box 配置发现缺少组网 `route-exclude-address` 或 `fake-ip-filter`（不读取节点、订阅或密钥） | 运行 `tongle proxy-check --print-override`（或 `--override-format sing-box`）生成最小覆写配置导入并重启 TUN | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |
 
@@ -134,6 +137,8 @@ rules:
 | `tailscale.peer_relay_lan` | Warn | 走中继，但对方的某个 `Addrs` 和本机在同一内网网段 | 明明在同一个局域网却走中继 ⇒ 高度怀疑 AP 隔离，建议 `tongle peer <对方内网IP>` | 已实现 |
 | `tailscale.peer_idle` | Info | 空闲 | 加 `--ping` 获取真实状态 | 已实现 |
 | `tailscale.peer_offline` | Info | 离线 | 汇总成一条，列出名字 | 已实现 |
+| `tailscale.derp_via_proxy` | Warn | 存在走 DERP 中继的在线对端设备，且公网流量（`1.1.1.1` 或拆分默认路由）命中代理 TUN 网卡 | "代理套 DERP"双层隧道会放大延迟与抖动；在代理规则中添加 `PROCESS-NAME,tailscaled,DIRECT`（Windows `tailscaled.exe`）并核对 `tongle proxy-check` | 已实现 |
+| `tailscale.derp_radar` | OK / Info / Warn | 运行 `tongle tailscale --netcheck` 并成功解析 `tailscale netcheck --format=json`：最优 DERP ≤ 80 ms 为 OK，81–160 ms 为 Info，> 160 ms 为 Warn | 展示前 3 个最近 DERP 中继节点、UDP/IPv4/IPv6 可用性、NAT 映射变化与端口映射状态；延迟 > 160 ms 时优先尝试有线/IPv6 直连、配置进程直连规则或按需自建合规 DERP | 已实现 |
 
 ## firewall — 本机防火墙与入站策略
 
@@ -166,7 +171,7 @@ rules:
 
 ## probe — 双端串流链路实测（`tongle listen` / `tongle bench`）
 
-**流程**：临时带 HMAC-SHA256 认证、防放大、默认 90 秒自动退出的 UDP 回声探针（`internal/probe`），依次执行认证握手、DF 路径 MTU 二分探测与 60fps 突发压测。
+**流程**：临时带 HMAC-SHA256 认证、Cookie 校验防放大（下行推流默认启用，4MB socket 缓冲）、默认 90 秒自动退出的 UDP 探针（`internal/probe`），依次执行认证握手、DF 路径 MTU 二分探测与双向 60fps 突发压测（`--direction downlink|uplink`）。
 
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|

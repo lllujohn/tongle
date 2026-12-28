@@ -2,12 +2,16 @@ package probe
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lllujohn/tongle/internal/netx"
@@ -15,11 +19,23 @@ import (
 )
 
 const (
-	defaultListenTTL   = 90 * time.Second
-	maxListenTTL       = 5 * time.Minute
-	defaultMaxRuns     = 5
-	maxListenerPackets = 15000
-	maxUDPPacketBuf    = 65535
+	defaultListenTTL         = 90 * time.Second
+	maxListenTTL             = 5 * time.Minute
+	defaultMaxRuns           = 5
+	maxPacketsPerRun         = 35000
+	maxListenerTotalPackets  = 200000
+	maxUDPPacketBuf          = 65535
+	udpSocketBufSize         = 4 << 20
+	frameInterval            = time.Second / 60
+	microPaceThreshold       = 8
+	microPaceBatches         = 4
+	microPaceInterval        = 2500 * time.Microsecond
+	downlinkHeartbeatTimeout = 950 * time.Millisecond
+	downlinkFinInterval      = 15 * time.Millisecond
+	downlinkCancelWait       = 250 * time.Millisecond
+	minDownlinkDurationMS    = 150
+	maxDownlinkDurationMS    = 6000
+	minDownlinkPayload       = 64
 )
 
 var ulaPrefix = netip.MustParsePrefix("fc00::/7")
@@ -56,14 +72,15 @@ type ListenerStats struct {
 
 // Listener 表示一个正在运行的带认证 UDP 探针服务端。
 type Listener struct {
-	conn       *net.UDPConn
-	boundAddr  *net.UDPAddr
-	token      string
-	candidates []CandidateAddr
-	expiresAt  time.Time
-	once       bool
-	maxRuns    int
-	dfEnforced bool
+	conn         *net.UDPConn
+	boundAddr    *net.UDPAddr
+	token        string
+	cookieSecret [16]byte
+	candidates   []CandidateAddr
+	expiresAt    time.Time
+	once         bool
+	maxRuns      int
+	dfEnforced   bool
 
 	guardActive  bool
 	meshPrefixes []netip.Prefix
@@ -72,12 +89,27 @@ type Listener struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 	done      chan struct{}
+	dlWG      sync.WaitGroup
 
-	mu            sync.Mutex
-	packetsServed uint64
-	runsCompleted int
-	active        bool
-	serveErr      error
+	mu               sync.Mutex
+	packetsServed    uint64
+	runPackets       uint64
+	runsCompleted    int
+	active           bool
+	serveErr         error
+	activeDL         *downlinkSession
+	lastDLRunCounted bool
+	lastDLRunSrc     netip.AddrPort
+}
+
+type downlinkSession struct {
+	src           netip.AddrPort
+	cancel        context.CancelFunc
+	done          chan struct{}
+	lastHeartbeat atomic.Int64
+	replaced      atomic.Bool
+	abortedByBye  atomic.Bool
+	completed     bool // protected by Listener.mu
 }
 
 func formatCode(ip netip.Addr, port int, token string) string {
@@ -313,6 +345,14 @@ func Listen(ctx context.Context, cfg ListenConfig) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("启动 UDP 探针监听失败：%w", err)
 	}
+	_ = conn.SetReadBuffer(udpSocketBufSize)
+	_ = conn.SetWriteBuffer(udpSocketBufSize)
+
+	var cookieSecret [16]byte
+	if _, err := rand.Read(cookieSecret[:]); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("生成 Cookie 密钥失败：%w", err)
+	}
 
 	dfEnforced := setDontFragment(conn, isIPv6)
 	boundAddr, _ := conn.LocalAddr().(*net.UDPAddr)
@@ -325,6 +365,7 @@ func Listen(ctx context.Context, cfg ListenConfig) (*Listener, error) {
 		conn:         conn,
 		boundAddr:    cloneUDPAddr(boundAddr),
 		token:        token,
+		cookieSecret: cookieSecret,
 		candidates:   candidates,
 		expiresAt:    time.Now().Add(ttl),
 		once:         cfg.Once,
@@ -361,6 +402,7 @@ func (l *Listener) serve() {
 	defer func() {
 		l.cancel()
 		l.closeConn()
+		l.dlWG.Wait()
 		l.mu.Lock()
 		l.active = false
 		l.mu.Unlock()
@@ -368,7 +410,7 @@ func (l *Listener) serve() {
 	}()
 
 	buf := make([]byte, maxUDPPacketBuf)
-	var respBuf [AckFullSize]byte
+	var respBuf [HelloAckV2Size]byte
 	var ackFlags uint16
 	if l.dfEnforced {
 		ackFlags |= FlagDFEnforced
@@ -408,20 +450,160 @@ func (l *Listener) serve() {
 			continue
 		}
 
+		srcKey := netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
+		expectedCookie := func() [CookieSize]byte {
+			return computeCookie(l.cookieSecret, net.UDPAddrFromAddrPort(srcKey), l.token)
+		}
+
 		var ackType uint8
 		switch hdr.Type {
 		case TypeHello:
-			ackType = TypeHelloAck
+			l.mu.Lock()
+			l.runPackets = 0
+			l.lastDLRunCounted = false
+			totalLimit := l.packetsServed >= maxListenerTotalPackets
+			l.mu.Unlock()
+			if totalLimit {
+				return
+			}
+			var resp []byte
+			if n >= HelloAckV2Size {
+				resp, err = EncodeHelloAckPacket(respBuf[:], hdr, ackFlags, time.Now().UnixNano(), n, expectedCookie(), l.token)
+			} else {
+				resp, err = EncodeAckPacket(respBuf[:], hdr, TypeHelloAck, ackFlags, time.Now().UnixNano(), n, l.token)
+			}
+			if err != nil || len(resp) > n {
+				continue
+			}
+			_, _ = l.conn.WriteToUDPAddrPort(resp, src)
+
+			l.mu.Lock()
+			l.packetsServed++
+			l.runPackets++
+			limitHit := l.packetsServed >= maxListenerTotalPackets
+			l.mu.Unlock()
+			if limitHit {
+				return
+			}
+			continue
+
 		case TypeMTUProbe:
 			ackType = TypeMTUAck
 		case TypeBurst:
 			ackType = TypeBurstAck
+
+		case TypeDownlinkReq:
+			_, req, err := DecodeDownlinkReq(buf[:n], l.token)
+			if err != nil {
+				continue
+			}
+			want := expectedCookie()
+			if !hmac.Equal(req.Cookie[:], want[:]) {
+				continue
+			}
+			if l.ctx.Err() != nil {
+				return
+			}
+			l.mu.Lock()
+			if l.packetsServed >= maxListenerTotalPackets {
+				l.mu.Unlock()
+				return
+			}
+			prev := l.activeDL
+			l.activeDL = nil
+			l.mu.Unlock()
+			if prev != nil {
+				prev.replaced.Store(true)
+				prev.cancel()
+				waitDoneTimeout(prev.done, downlinkCancelWait)
+			}
+
+			dlCtx, dlCancel := context.WithCancel(l.ctx)
+			dl := &downlinkSession{
+				src:    srcKey,
+				cancel: dlCancel,
+				done:   make(chan struct{}),
+			}
+			dl.lastHeartbeat.Store(time.Now().UnixNano())
+
+			l.mu.Lock()
+			if l.ctx.Err() != nil || l.packetsServed >= maxListenerTotalPackets {
+				l.mu.Unlock()
+				dlCancel()
+				close(dl.done)
+				return
+			}
+			l.runPackets = 0
+			l.lastDLRunCounted = false
+			l.activeDL = dl
+			l.dlWG.Add(1)
+			l.mu.Unlock()
+
+			go l.runDownlink(dlCtx, dl, src, req)
+			continue
+
+		case TypeDownlinkHeartbeat:
+			_, cookie, err := DecodeDownlinkHeartbeat(buf[:n], l.token)
+			if err != nil {
+				continue
+			}
+			want := expectedCookie()
+			if !hmac.Equal(cookie[:], want[:]) {
+				continue
+			}
+			l.mu.Lock()
+			if l.activeDL != nil && l.activeDL.src == srcKey {
+				l.activeDL.lastHeartbeat.Store(time.Now().UnixNano())
+			}
+			totalLimit := l.packetsServed >= maxListenerTotalPackets
+			l.mu.Unlock()
+			if totalLimit {
+				return
+			}
+
+			resp, err := EncodeAckPacket(respBuf[:], hdr, TypeHelloAck, ackFlags, time.Now().UnixNano(), n, l.token)
+			if err != nil || len(resp) > n {
+				continue
+			}
+			_, _ = l.conn.WriteToUDPAddrPort(resp, src)
+
+			l.mu.Lock()
+			l.packetsServed++
+			limitHit := l.packetsServed >= maxListenerTotalPackets
+			l.mu.Unlock()
+			if limitHit {
+				return
+			}
+			continue
+
 		case TypeBye:
 			l.mu.Lock()
 			l.packetsServed++
-			l.runsCompleted++
-			done := l.once || l.runsCompleted >= l.maxRuns || l.packetsServed >= maxListenerPackets
+			l.runPackets = 0
+			active := l.activeDL
+			alreadyCounted := false
+			if active != nil && active.src == srcKey {
+				l.activeDL = nil
+				if active.completed {
+					alreadyCounted = true
+				} else {
+					active.completed = true
+					active.abortedByBye.Store(true)
+				}
+			} else if l.lastDLRunCounted && l.lastDLRunSrc == srcKey {
+				alreadyCounted = true
+				l.lastDLRunCounted = false
+			}
+			if !alreadyCounted {
+				l.runsCompleted++
+			}
+			done := l.once || l.runsCompleted >= l.maxRuns || l.packetsServed >= maxListenerTotalPackets
 			l.mu.Unlock()
+
+			if active != nil && active.src == srcKey {
+				active.cancel()
+				waitDoneTimeout(active.done, downlinkCancelWait)
+			}
 			if done {
 				return
 			}
@@ -429,6 +611,17 @@ func (l *Listener) serve() {
 		default:
 			continue
 		}
+
+		l.mu.Lock()
+		if l.packetsServed >= maxListenerTotalPackets {
+			l.mu.Unlock()
+			return
+		}
+		if l.runPackets >= maxPacketsPerRun {
+			l.mu.Unlock()
+			continue
+		}
+		l.mu.Unlock()
 
 		resp, err := EncodeAckPacket(respBuf[:], hdr, ackType, ackFlags, time.Now().UnixNano(), n, l.token)
 		if err != nil || len(resp) > n {
@@ -438,12 +631,217 @@ func (l *Listener) serve() {
 
 		l.mu.Lock()
 		l.packetsServed++
-		limitHit := l.packetsServed >= maxListenerPackets
+		l.runPackets++
+		limitHit := l.packetsServed >= maxListenerTotalPackets
 		l.mu.Unlock()
 		if limitHit {
 			return
 		}
 	}
+}
+
+func (l *Listener) runDownlink(ctx context.Context, dl *downlinkSession, dst netip.AddrPort, req DownlinkReq) {
+	defer func() {
+		dl.cancel()
+		close(dl.done)
+		l.dlWG.Done()
+	}()
+
+	durationMS := int(req.DurationMS)
+	if durationMS < minDownlinkDurationMS {
+		durationMS = minDownlinkDurationMS
+	} else if durationMS > maxDownlinkDurationMS {
+		durationMS = maxDownlinkDurationMS
+	}
+	bitrateMbps := int(req.BitrateMbps)
+	if bitrateMbps < minBitrateMbps {
+		bitrateMbps = minBitrateMbps
+	} else if bitrateMbps > maxBitrateMbps {
+		bitrateMbps = maxBitrateMbps
+	}
+	payloadBytes := int(req.PayloadBytes)
+	if payloadBytes < minDownlinkPayload {
+		payloadBytes = minDownlinkPayload
+	} else if payloadBytes > mtuMaxPayload {
+		payloadBytes = mtuMaxPayload
+	}
+
+	duration := time.Duration(durationMS) * time.Millisecond
+	totalFrames := int(duration / frameInterval)
+	if totalFrames < 1 {
+		totalFrames = 1
+	}
+	basePktsPerFrame := computeBasePktsPerFrame(bitrateMbps, payloadBytes)
+
+	txBuf := make([]byte, payloadBytes)
+	var seq uint32
+	var sentPackets uint32
+	var framesSent uint32
+	dlStart := time.Now()
+
+	hbTimedOut := func() bool {
+		return time.Now().UnixNano()-dl.lastHeartbeat.Load() > int64(downlinkHeartbeatTimeout)
+	}
+
+sendLoop:
+	for frameID := 0; frameID < totalFrames; frameID++ {
+		if ctx.Err() != nil || dl.replaced.Load() || dl.abortedByBye.Load() || hbTimedOut() {
+			break
+		}
+		targetTime := dlStart.Add(time.Duration(frameID) * frameInterval)
+		if wait := time.Until(targetTime); wait > 0 {
+			if !sleepCtx(ctx, wait) {
+				break
+			}
+			if hbTimedOut() {
+				break
+			}
+		}
+
+		pktsThisFrame := framePacketCount(frameID, basePktsPerFrame)
+		batches := 1
+		if pktsThisFrame >= microPaceThreshold {
+			batches = microPaceBatches
+		}
+		framesSent++
+
+		for b := 0; b < batches; b++ {
+			if b > 0 {
+				batchTarget := targetTime.Add(time.Duration(b) * microPaceInterval)
+				if wait := time.Until(batchTarget); wait > 0 {
+					if !sleepCtx(ctx, wait) {
+						break sendLoop
+					}
+				}
+			}
+			if ctx.Err() != nil || dl.replaced.Load() || dl.abortedByBye.Load() || hbTimedOut() {
+				break sendLoop
+			}
+			lo, hi := subBatchBounds(pktsThisFrame, b, batches)
+			for pktIdx := lo; pktIdx < hi; pktIdx++ {
+				if ctx.Err() != nil || dl.replaced.Load() || dl.abortedByBye.Load() || hbTimedOut() {
+					break sendLoop
+				}
+				l.mu.Lock()
+				if l.runPackets >= maxPacketsPerRun || l.packetsServed >= maxListenerTotalPackets {
+					l.mu.Unlock()
+					break sendLoop
+				}
+				l.runPackets++
+				l.packetsServed++
+				l.mu.Unlock()
+
+				seq++
+				pkt, err := EncodePacket(txBuf, Header{
+					Type:               TypeDownlinkData,
+					Seq:                seq,
+					FrameMeta:          PackFrameMeta(uint16(frameID), uint16(pktIdx)),
+					ClientSendUnixNano: time.Now().UnixNano(),
+				}, payloadBytes, l.token)
+				if err != nil {
+					break sendLoop
+				}
+				_, _ = l.conn.WriteToUDPAddrPort(pkt, dst)
+				sentPackets++
+			}
+		}
+	}
+
+	actualDurMS := uint32(time.Since(dlStart).Milliseconds())
+
+	if !dl.replaced.Load() && !dl.abortedByBye.Load() && l.ctx.Err() == nil {
+		var finBuf [DownlinkFinSize]byte
+		fin := DownlinkFin{
+			TotalSentPackets: sentPackets,
+			TotalFrames:      framesSent,
+			ActualDurationMS: actualDurMS,
+		}
+		for i := 0; i < 2; i++ {
+			if i > 0 {
+				if !sleepCtx(l.ctx, downlinkFinInterval) {
+					break
+				}
+			}
+			if dl.replaced.Load() || dl.abortedByBye.Load() || l.ctx.Err() != nil {
+				break
+			}
+			seq++
+			finPkt, err := EncodeDownlinkFin(finBuf[:], Header{
+				Seq:                seq,
+				ClientSendUnixNano: time.Now().UnixNano(),
+			}, fin, l.token)
+			if err != nil {
+				break
+			}
+			_, _ = l.conn.WriteToUDPAddrPort(finPkt, dst)
+			l.mu.Lock()
+			l.packetsServed++
+			l.mu.Unlock()
+		}
+	}
+
+	var shouldExit bool
+	l.mu.Lock()
+	if l.activeDL == dl {
+		l.activeDL = nil
+	}
+	if !dl.completed && !dl.replaced.Load() {
+		dl.completed = true
+		l.runsCompleted++
+		l.lastDLRunCounted = true
+		l.lastDLRunSrc = dl.src
+	}
+	shouldExit = l.once || l.runsCompleted >= l.maxRuns || l.packetsServed >= maxListenerTotalPackets
+	l.mu.Unlock()
+
+	if shouldExit {
+		l.cancel()
+	}
+}
+
+func waitDoneTimeout(ch <-chan struct{}, timeout time.Duration) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-timer.C:
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func computeBasePktsPerFrame(bitrateMbps, payloadBytes int) int {
+	bytesPerFrame := float64(bitrateMbps) * 1_000_000.0 / 8.0 / 60.0
+	base := int(math.Round(bytesPerFrame / float64(payloadBytes)))
+	if base < 1 {
+		base = 1
+	}
+	return base
+}
+
+func framePacketCount(frameID, basePktsPerFrame int) int {
+	if frameID%30 == 0 {
+		return int(math.Ceil(float64(basePktsPerFrame) * 1.6))
+	}
+	return basePktsPerFrame
+}
+
+func subBatchBounds(pktsThisFrame, batchIdx, batches int) (lo, hi int) {
+	lo = batchIdx * pktsThisFrame / batches
+	hi = (batchIdx + 1) * pktsThisFrame / batches
+	return lo, hi
 }
 
 // PairingCodes 返回候选配对码的副本。

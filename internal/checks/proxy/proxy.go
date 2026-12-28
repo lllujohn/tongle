@@ -20,6 +20,7 @@ import (
 	"github.com/lllujohn/tongle/internal/finding"
 	"github.com/lllujohn/tongle/internal/netx"
 	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/proxycfg"
 	"github.com/lllujohn/tongle/internal/tsapi"
 )
 
@@ -32,13 +33,20 @@ type Config struct {
 
 // Check 实现 engine.Check。
 type Check struct {
-	cfg       Config
-	lookupIP4 func(ctx context.Context, host string) ([]netip.Addr, error)
+	cfg         Config
+	lookupIP4   func(ctx context.Context, host string) ([]netip.Addr, error)
+	auditConfig func() (*proxycfg.AuditSummary, error)
 }
 
 // New 创建检查项。
 func New(cfg Config) *Check {
-	return &Check{cfg: cfg, lookupIP4: defaultLookupIP4}
+	return &Check{
+		cfg:       cfg,
+		lookupIP4: defaultLookupIP4,
+		auditConfig: func() (*proxycfg.AuditSummary, error) {
+			return proxycfg.DiscoverAndAudit(runtime.GOOS, "", nil)
+		},
+	}
 }
 
 func (*Check) ID() string    { return "proxy" }
@@ -94,6 +102,7 @@ type Facts struct {
 	OS               string
 	UserTargets      []netip.Addr
 	ExtraMeshChecks  []ExtraMeshCheck
+	ConfigAudit      *proxycfg.AuditSummary
 }
 
 const fakeIPProbeHost = "tongle-fakeip-probe.ts.net"
@@ -263,6 +272,11 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 			f.FakeIPProbeAddrs = ips
 		}
 	}
+	if len(f.ProxyTUNs) > 0 && c.auditConfig != nil {
+		if audit, err := c.auditConfig(); err == nil {
+			f.ConfigAudit = audit
+		}
+	}
 	f.LANCheck = lanCheck
 	return Analyze(f)
 }
@@ -367,6 +381,9 @@ func Analyze(f Facts) []finding.Finding {
 		}
 		if hf, ok := fakeIPHijackFinding(f); ok {
 			out = append(out, hf)
+		}
+		if cf, ok := configAuditFinding(f); ok {
+			out = append(out, cf)
 		}
 		return out
 	}
@@ -576,6 +593,10 @@ func Analyze(f Facts) []finding.Finding {
 				WithFix("在 Clash Verge / Mihomo / sing-box 的代理设置里打开「绕过局域网（Bypass LAN）」开关。").
 				WithEvidence("lan_probe", fmt.Sprintf("%s -> %s", f.LANCheck.Target, f.LANCheck.Route.Iface)))
 		}
+	}
+
+	if cf, ok := configAuditFinding(f); ok {
+		out = append(out, cf)
 	}
 
 	return out
@@ -790,4 +811,128 @@ func fakeIPHijackFinding(f Facts) (finding.Finding, bool) {
 		}
 	}
 	return finding.Finding{}, false
+}
+
+func configAuditFinding(f Facts) (finding.Finding, bool) {
+	if len(f.ProxyTUNs) == 0 || f.ConfigAudit == nil {
+		return finding.Finding{}, false
+	}
+
+	// 汇总本机需要的 route-exclude-address（去重并保持顺序）。
+	var requiredRoutes []string
+	seenReq := make(map[string]bool)
+	addReq := func(raw string) {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return
+		}
+		norm := p.Masked().String()
+		if !seenReq[norm] {
+			seenReq[norm] = true
+			requiredRoutes = append(requiredRoutes, norm)
+		}
+	}
+	if f.HasTailscale || len(f.TailscaleIfs) > 0 {
+		addReq("100.64.0.0/10")
+	}
+	var extraMeshPrefixes []string
+	for _, mc := range f.ExtraMeshChecks {
+		if mc.Prefix.IsValid() {
+			norm := mc.Prefix.Masked().String()
+			addReq(norm)
+			extraMeshPrefixes = append(extraMeshPrefixes, norm)
+		}
+	}
+
+	excludes := make([]netip.Prefix, 0, len(f.ConfigAudit.RouteExcludes))
+	for _, raw := range f.ConfigAudit.RouteExcludes {
+		if p, err := netip.ParsePrefix(raw); err == nil {
+			excludes = append(excludes, p.Masked())
+		}
+	}
+
+	var missingRoutes []string
+	for _, reqStr := range requiredRoutes {
+		req := netip.MustParsePrefix(reqStr)
+		if !prefixCovered(req, excludes) {
+			missingRoutes = append(missingRoutes, reqStr)
+		}
+	}
+
+	var missingFilters []string
+	if f.ConfigAudit.DNSEnhancedMode == "fake-ip" {
+		hasTS := false
+		hasSTUN := false
+		for _, item := range f.ConfigAudit.FakeIPFilters {
+			low := strings.ToLower(strings.TrimSpace(item))
+			switch low {
+			case "+.ts.net", "*.ts.net", ".ts.net", "+.tailscale.com":
+				hasTS = true
+			case "stun.*", "+.stun.*":
+				hasSTUN = true
+			}
+		}
+		if !hasTS {
+			missingFilters = append(missingFilters, "+.ts.net")
+		}
+		if !hasSTUN {
+			missingFilters = append(missingFilters, "stun.*")
+		}
+	}
+
+	missing := make([]string, 0, len(missingRoutes)+len(missingFilters))
+	missing = append(missing, missingRoutes...)
+	missing = append(missing, missingFilters...)
+	if len(missing) == 0 {
+		return finding.Finding{}, false
+	}
+
+	clientName := f.ConfigAudit.ClientName
+	if clientName == "" {
+		clientName = "代理客户端"
+	}
+
+	var detailParts []string
+	if len(missingRoutes) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("缺少 route-exclude-address：%s", strings.Join(missingRoutes, "、")))
+	}
+	if len(missingFilters) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("缺少 fake-ip-filter：%s", strings.Join(missingFilters, "、")))
+	}
+
+	goos := f.OS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+
+	var fix string
+	if f.ConfigAudit.Format == "sing-box-json" {
+		fix = "在 sing-box 配置中合入以下 TUN 排除网段与 DNS 直连规则片段，保存并重启 TUN：\n" +
+			proxycfg.GenerateSingBoxTUNOverrideJSON(extraMeshPrefixes)
+	} else {
+		fix = "在 Clash Verge Rev 的「全局扩展覆写配置（Merge YAML）」中导入以下片段，保存并重启 TUN：\n" +
+			proxycfg.GenerateClashVergeMergeYAML(extraMeshPrefixes, goos)
+	}
+
+	fnd := finding.New("proxy.config_missing_excludes", finding.Warn,
+		fmt.Sprintf("本机 %s 配置缺少 %d 项组网/STUN 排除规则", clientName, len(missing))).
+		WithDetail("结构化审计发现当前代理配置%s。补充这些排除规则可避免重启代理或切换网络后再次劫持组网与 STUN 打洞流量（审计不会读取或输出你的节点、订阅或密钥）。", strings.Join(detailParts, "；")).
+		WithFix(fix).
+		WithEvidence("client", clientName).
+		WithEvidence("missing_excludes", strings.Join(missing, ", "))
+	if f.ConfigAudit.TUNStack != "" {
+		fnd = fnd.WithEvidence("tun_stack", f.ConfigAudit.TUNStack)
+	}
+	return fnd, true
+}
+
+func prefixCovered(req netip.Prefix, excludes []netip.Prefix) bool {
+	req = req.Masked()
+	for _, ex := range excludes {
+		ex = ex.Masked()
+		if ex.Overlaps(req) && ex.Bits() <= req.Bits() && ex.Contains(req.Addr()) {
+			return true
+		}
+	}
+	return false
 }

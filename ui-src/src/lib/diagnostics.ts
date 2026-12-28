@@ -52,6 +52,21 @@ export interface ProbeListenResponse {
   candidates: ProbeCandidate[]
 }
 
+export interface ProxyOverrideResponse {
+  filename: string
+  format: string
+  mesh_prefixes: string[]
+  content: string
+}
+
+export interface DerpRegion {
+  code: string
+  name: string
+  rttMs: number
+  preferred: boolean
+  custom: boolean
+}
+
 export interface FixCommand {
   program: string
   args: string[]
@@ -193,10 +208,17 @@ export const I18N = {
     ],
     peerRun: '测这台',
     probeL5Title: 'Tailscale 真实延迟',
-    probeL5Desc: '向在线节点发包实测 P2P 直连或 DERP 往返延迟。',
-    probeL5Busy: '正在向在线节点发包采样往返延迟…',
-    probeL5Done: '已完成在线节点真实往返延迟采样。',
-    tsPingBtn: '发包实测延迟',
+    probeL5Desc: '向在线节点发包实测 P2P / DERP 延迟，并采集全球 DERP 中继延迟雷达。',
+    probeL5Busy: '正在实测在线节点延迟与 DERP 雷达…',
+    probeL5Done: '已完成节点往返延迟与 DERP 雷达采样。',
+    tsPingBtn: '实测延迟与雷达',
+    derpRadarTitle: 'DERP 中继延迟雷达',
+    derpPreferred: '首选',
+    derpCustom: '自建',
+    derpPortmap: '端口映射',
+    derpPortmapNone: '无',
+    exportClashOverride: '导出 Clash 覆写',
+    exportedClashOverride: '已导出 Clash Verge Rev 覆写配置',
     filterOptions: [
       { value: 'all' as FilterMode, label: '全部' },
       { value: 'attention' as FilterMode, label: '需关注' },
@@ -221,7 +243,7 @@ export const I18N = {
     rerunDoneRedacted: '重测完成（已隐藏敏感信息）',
     rerunDoneRaw: '重测完成（显示本机原值）',
     peerDone: '对端连通与隔离探测完成',
-    tsDone: 'Tailscale 真实延迟实测完成',
+    tsDone: '节点延迟与 DERP 雷达实测完成',
     evFields: (n: number) => `采集依据 · ${n} 字段`,
     evProbeOnly: '探针标识',
     emptyReport: '暂无诊断记录。',
@@ -278,6 +300,11 @@ export const I18N = {
     probePairingPh: '配对码，如 100.64.0.12:48099#abcd1234',
     probePairingReq: '请先填入被控端显示的配对码（ip:port#token）。',
     probeBitrateAria: '对测目标码率',
+    probeDirAria: '探测方向',
+    probeDirDownlink: '下行推流',
+    probeDirUplink: '上行发包',
+    probeDirDownTag: 'Host → 本机',
+    probeDirUpTag: '本机 → 对端',
     probeStartBench: '开始实测',
     probeBenching: '实测中…',
     probeBenchDone: '双端串流实测完成',
@@ -394,10 +421,17 @@ export const I18N = {
     ],
     peerRun: 'Probe',
     probeL5Title: 'Tailscale Live RTT',
-    probeL5Desc: 'Ping online peers to measure actual P2P direct vs. DERP round-trip latency.',
-    probeL5Busy: 'Pinging online Tailscale peers for live RTT…',
-    probeL5Done: 'Live Tailscale round-trip latency measured.',
-    tsPingBtn: 'Measure RTT',
+    probeL5Desc: 'Ping online peers for P2P vs. DERP RTT and run a global DERP relay latency netcheck.',
+    probeL5Busy: 'Pinging online peers and measuring DERP relay latency…',
+    probeL5Done: 'Live peer RTT and DERP latency radar updated.',
+    tsPingBtn: 'Measure RTT & DERP',
+    derpRadarTitle: 'DERP Relay Latency Radar',
+    derpPreferred: 'Home',
+    derpCustom: 'Custom',
+    derpPortmap: 'Portmap',
+    derpPortmapNone: 'None',
+    exportClashOverride: 'Clash Override (.yaml)',
+    exportedClashOverride: 'Clash Verge Rev override YAML downloaded',
     filterOptions: [
       { value: 'all' as FilterMode, label: 'All' },
       { value: 'attention' as FilterMode, label: 'Notices' },
@@ -422,7 +456,7 @@ export const I18N = {
     rerunDoneRedacted: 'Scan complete (sensitive fields masked)',
     rerunDoneRaw: 'Scan complete (raw local values)',
     peerDone: 'Peer isolation probe complete',
-    tsDone: 'Tailscale live RTT complete',
+    tsDone: 'Peer RTT & DERP radar complete',
     evFields: (n: number) => `Evidence · ${n} field${n > 1 ? 's' : ''}`,
     evProbeOnly: 'Probe ID',
     emptyReport: 'No diagnostic records available.',
@@ -479,6 +513,11 @@ export const I18N = {
     probePairingPh: 'Pairing code, e.g. 100.64.0.12:48099#abcd1234',
     probePairingReq: 'Enter the host pairing code (ip:port#token) first.',
     probeBitrateAria: 'Target benchmark bitrate',
+    probeDirAria: 'Probe direction',
+    probeDirDownlink: 'Downlink',
+    probeDirUplink: 'Uplink',
+    probeDirDownTag: 'Host → Viewer',
+    probeDirUpTag: 'Viewer → Host',
     probeStartBench: 'Run Bench',
     probeBenching: 'Probing…',
     probeBenchDone: 'Dual-end streaming benchmark complete',
@@ -583,6 +622,74 @@ export function truncateVisual(str: string, maxUnits: number): string {
     used += w
   }
   return s
+}
+
+const DERP_CITY_EN: Record<string, string> = {
+  nyc: 'New York',
+  sfo: 'San Francisco',
+  sin: 'Singapore',
+  fra: 'Frankfurt',
+  syd: 'Sydney',
+  blr: 'Bengaluru',
+  tok: 'Tokyo',
+  lhr: 'London',
+  dfw: 'Dallas',
+  sea: 'Seattle',
+  sao: 'Sao Paulo',
+  ord: 'Chicago',
+  den: 'Denver',
+  ams: 'Amsterdam',
+  jnb: 'Johannesburg',
+  mia: 'Miami',
+  lax: 'Los Angeles',
+  par: 'Paris',
+  mad: 'Madrid',
+  hkg: 'Hong Kong',
+  yyz: 'Toronto',
+  waw: 'Warsaw',
+  dxb: 'Dubai',
+  hnl: 'Honolulu',
+  nai: 'Nairobi',
+  nue: 'Nuremberg',
+  bos: 'Boston',
+  seo: 'Seoul',
+}
+
+const CJK_RE = /[\u3400-\u9fff]/
+
+export function translateDerpNameEn(code: string, rawName: string): string {
+  const key = String(code || '').trim().toLowerCase()
+  const raw = String(rawName || '').trim()
+
+  const customFromName = raw.match(/自建中继\s*#?(\d+)/)
+  if (customFromName) return `Custom #${customFromName[1]}`
+  const customFromCode = key.match(/^d(\d+)$/)
+  if (customFromCode) return `Custom #${customFromCode[1]}`
+
+  if (DERP_CITY_EN[key]) return DERP_CITY_EN[key]
+  if (raw && !CJK_RE.test(raw)) return cleanRedactedTokensEn(raw)
+  return key ? key.toUpperCase() : 'DERP'
+}
+
+export function parseDerpTopCSV(raw: string): DerpRegion[] {
+  if (!raw || !raw.trim()) return []
+  const items: DerpRegion[] = []
+  for (const token of raw.split(',')) {
+    const trimmed = token.trim()
+    if (!trimmed) continue
+    const parts = trimmed.split(':')
+    if (parts.length < 4) continue
+    const code = parts[0].trim()
+    const prefRaw = parts[parts.length - 1].trim().toLowerCase()
+    const rttRaw = parts[parts.length - 2].trim()
+    const name = parts.slice(1, -2).join(':').trim()
+    const rttMs = Number(rttRaw)
+    if (!code || !Number.isFinite(rttMs) || rttMs < 0) continue
+    const preferred = prefRaw === '1' || prefRaw === 'true'
+    const custom = /^d\d+$/i.test(code) || /自建/.test(name) || /custom/i.test(name)
+    items.push({ code, name, rttMs, preferred, custom })
+  }
+  return items.sort((a, b) => a.rttMs - b.rttMs)
 }
 
 export function cleanRedactedTokensEn(str: string | undefined): string {
@@ -794,6 +901,63 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
         detail: 'Exclude local RFC1918 subnets so direct LAN access bypasses the proxy.',
         fix: preserveCodeFixes(['Exclude private LAN subnets in your proxy TUN settings:']),
       }
+    case 'proxy.config_missing_excludes': {
+      const client = ev('client') || 'Proxy'
+      const missing = ev('missing_excludes') || 'mesh subnets'
+      const tunStack = ev('tun_stack')
+      const enLeads = [
+        'Add the following missing exclusions to your Clash / Mihomo TUN config:',
+        'Or add the equivalent exclusions to your sing-box TUN inbound config:',
+      ]
+      const translateYamlCommentsEn = (code: string) =>
+        code
+          .replace('# Clash Verge Rev 全局扩展覆写 (Merge YAML)', '# Clash Verge Rev Global Merge Override (YAML)')
+          .replace(
+            '# 导入位置：订阅 → 右键/全局扩展覆写配置；保存后重启 TUN。',
+            '# Import under: Profiles → Global Extend Config (Merge); save and restart TUN.'
+          )
+          .replace(
+            '# 本片段仅补充组网/STUN 排除规则，不会改动现有节点或订阅地址。',
+            '# Adds mesh/STUN exclusion rules only; never alters existing nodes or subscriptions.'
+          )
+      const fixes = origFix.map((raw, i) => {
+        const nl = raw.indexOf('\n')
+        if (nl > 0) {
+          const code = translateYamlCommentsEn(raw.slice(nl + 1))
+          const lead = enLeads[i] || 'Add the following exclusion snippet to your proxy config:'
+          return `${lead}\n${code}`
+        }
+        return CJK_RE.test(raw)
+          ? 'Use the Clash Override (.yaml) button in the L3 header to export a ready-to-import override profile.'
+          : cleanRedactedTokensEn(raw)
+      })
+      if (fixes.length === 0) {
+        fixes.push('Use the Clash Override (.yaml) button in the L3 header to export a ready-to-import override profile.')
+      }
+      return {
+        title: `${client} TUN config is missing mesh exclusions`,
+        detail: `Detected${tunStack ? ` ${tunStack}` : ''} TUN mode without route exclusions for: ${missing}.`,
+        fix: fixes,
+      }
+    }
+    case 'nat.bypassed_proxy_tun': {
+      const phys = ev('phys_iface') || 'physical NIC'
+      const proxyIface = ev('proxy_iface') || 'TUN'
+      return {
+        title: `Bypassed proxy TUN (${proxyIface}) via ${phys}`,
+        detail: `STUN probes were bound directly to ${phys} to measure true ISP NAT behavior while ${proxyIface} stayed active.`,
+        fix: [],
+      }
+    }
+    case 'nat.captive_portal': {
+      const portalHost = ev('portal_host')
+      const statusCode = ev('status_code')
+      return {
+        title: `Captive portal login required${portalHost ? ` (${portalHost})` : ''}`,
+        detail: `Connectivity check returned${statusCode ? ` status ${statusCode}` : ' a redirect'}${portalHost ? ` from ${portalHost}` : ''}. Unauthenticated Wi-Fi networks block UDP and STUN traversal until you finish signing in.`,
+        fix: ['Open a browser tab to complete the Wi-Fi portal login, then re-run diagnostics.'],
+      }
+    }
     case 'nat.via_proxy': {
       const iface = ev('proxy_iface') || 'TUN'
       return {
@@ -871,6 +1035,59 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
     }
     case 'tailscale.peer_offline':
       return { title: `${ev('peer') || '<hostname>'}: Offline`, detail: '', fix: [] }
+    case 'tailscale.derp_via_proxy': {
+      const proxyTun = ev('proxy_tun') || 'TUN'
+      const relayedPeers = ev('relayed_peers')
+      const fixes = origFix
+        .filter((raw) => raw.includes('\n') || !CJK_RE.test(raw))
+        .map((raw) => {
+          const nl = raw.indexOf('\n')
+          if (nl > 0) return `Add the following exclusion snippet to your proxy config:\n${raw.slice(nl + 1)}`
+          return cleanRedactedTokensEn(raw)
+        })
+      if (fixes.length === 0) {
+        fixes.push('Exclude Tailscale DERP/control traffic from proxy TUN rules (or export the Clash Override YAML in L3), then re-run Measure RTT & DERP.')
+      }
+      return {
+        title: `DERP relay traffic routed via proxy TUN (${proxyTun})`,
+        detail: `${relayedPeers ? `Affected relayed peers: ${relayedPeers}. ` : ''}Tailscale relay connections are passing through ${proxyTun}, which can add latency or interfere with direct hole-punching.`,
+        fix: fixes,
+      }
+    }
+    case 'tailscale.derp_radar': {
+      const preferred = ev('preferred_derp')
+      const bestDerp = ev('best_derp') || preferred
+      const bestRtt = ev('best_rtt_ms')
+      const udp = ev('udp')
+      const ipv4 = ev('ipv4')
+      const ipv6 = ev('ipv6')
+      const mappingVaries = ev('mapping_varies')
+      const portmapRaw = ev('portmap')
+      const portmap = !portmapRaw || portmapRaw.toLowerCase() === 'none' || portmapRaw === '无' ? 'None' : portmapRaw
+      const regions = parseDerpTopCSV(ev('derp_top_csv'))
+      const top3 = regions
+        .slice(0, 3)
+        .map((r) => `${r.code.toUpperCase()} (${translateDerpNameEn(r.code, r.name)}) ${Math.round(r.rttMs)} ms`)
+        .join(', ')
+      const bestName = bestDerp ? translateDerpNameEn(bestDerp, '') : ''
+      const bestLabel = bestDerp ? `${bestDerp.toUpperCase()}${bestName && bestName !== bestDerp.toUpperCase() ? ` (${bestName})` : ''}` : 'Netcheck'
+      const caps = [
+        udp ? `UDP ${udp}` : '',
+        ipv4 ? `IPv4 ${ipv4}` : '',
+        ipv6 ? `IPv6 ${ipv6}` : '',
+        `Portmap ${portmap}`,
+        mappingVaries ? `Mapping varies: ${mappingVaries}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return {
+        title: `DERP relay radar: ${bestLabel}${bestRtt ? ` ${bestRtt} ms` : ''}`,
+        detail: [top3 ? `Top relays: ${top3}` : '', caps].filter(Boolean).join('. '),
+        fix: f.severity === 'warn'
+          ? ['Review L3 proxy split-routing and L4 UDP/NAT settings if nearby DERP relays show high latency.']
+          : [],
+      }
+    }
     case 'tailscale.not_installed':
       return { title: 'Tailscale CLI not found', detail: 'Install Tailscale to enable encrypted cross-subnet device mesh.', fix: [] }
     case 'tailscale.not_running':
@@ -1181,9 +1398,12 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
       const recRes = ev('recommended_res')
       const pkt = ev('sunshine_packet_size')
       const ach = ev('achieved_mbps')
+      const dirRaw = ev('direction').toLowerCase()
+      const dirLabel = dirRaw === 'uplink' ? 'Uplink (Viewer → Host)' : dirRaw === 'downlink' ? 'Downlink (Host → Viewer)' : ''
       return {
-        title: `Streaming prescription: ${recMbps ? `${recMbps} Mbps` : 'auto'}${recRes ? ` · ${recRes}` : ''}`,
+        title: `Streaming prescription${dirLabel ? ` · ${dirLabel}` : ''}: ${recMbps ? `${recMbps} Mbps` : 'auto'}${recRes ? ` · ${recRes}` : ''}`,
         detail: [
+          dirLabel,
           ach ? `Measured ${ach} Mbps` : '',
           pkt ? `Sunshine packet_size ${pkt} B` : '',
           ev('rtt_p50_ms') ? `P50 ${ev('rtt_p50_ms')} ms` : '',
@@ -1251,6 +1471,11 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
     lead = en
       ? 'The host firewall marks your mesh interface as Public, blocking inbound streaming and peer probes. Check F1 and the hardening preview below.'
       : '系统防火墙将组网虚拟网卡归类为公用网络，入站串流与探测包可能被拦截；可查看 F1 与下方只读加固预览。'
+  } else if (map['nat.captive_portal']) {
+    headline = en ? 'Captive Portal Login Required' : '当前网络需完成网页登录认证'
+    lead = en
+      ? 'Unauthenticated campus or hotel Wi-Fi blocks UDP and STUN traversal. Open your browser to finish signing in, then re-run diagnostics.'
+      : '当前校园网或酒店 Wi-Fi 尚未完成认证，系统会拦截 UDP 与 STUN 探测，请先打开浏览器完成登录认证后重测。'
   } else if (map['nat.udp_blocked']) {
     headline = en ? 'Outbound UDP Blocked' : '当前网络限制了 UDP 出站'
     lead = en
@@ -1416,6 +1641,13 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
     l2.metricVal = tunShort
     l2.metricSub = l2.sub
   }
+  if (map['proxy.config_missing_excludes'] && l2.sev === 'ok') {
+    l2.sev = 'warn'
+    l2.name = en ? 'Missing Excludes' : '配置缺排除项'
+    l2.sub = en ? 'Export override' : '可导出覆写 YAML'
+    l2.metricVal = l2.name
+    l2.metricSub = l2.sub
+  }
   if (map['proxy.ts_route_ok'] && bypass.sev !== 'fail') {
     bypass = { active: true, sev: 'ok', tag: '100.64 BYPASS OK', label: '100.64' }
   } else if (!hasTailscale && meshOK && bypass.sev !== 'fail') {
@@ -1432,18 +1664,28 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
     metricVal: en ? 'Unprobed' : '未探测',
     metricSub: en ? 'STUN skipped' : 'STUN 未执行',
   }
-  if (map['nat.no_nat']) {
-    l3.sev = 'ok'; l3.name = en ? 'No NAT' : '无 NAT'; l3.sub = en ? 'Public IPv4' : '公网直连'
-  } else if (map['nat.easy']) {
-    l3.sev = 'ok'; l3.name = en ? 'Easy NAT' : '容易打洞'; l3.sub = en ? 'Cone mapping' : '锥型映射'
-  } else if (map['nat.hard']) {
-    l3.sev = 'warn'; l3.name = en ? 'Hard NAT' : '对称 NAT'; l3.sub = en ? 'Symmetric' : '端口变化'
-  } else if (map['nat.udp_blocked']) {
-    l3.sev = 'fail'; l3.name = en ? 'UDP Blocked' : 'UDP 受限'; l3.sub = en ? 'Relay only' : '仅能中继'
-  } else if (map['nat.via_proxy']) {
-    l3.sev = 'warn'; l3.name = en ? 'Skipped' : '代理跳过'; l3.sub = en ? 'Turn off TUN' : '关 TUN 重测'
-  } else if (map['nat.single_server']) {
-    l3.sev = 'info'; l3.name = en ? 'UDP Open' : 'UDP 可通'; l3.sub = en ? '1 STUN reply' : '单台响应'
+  if (map['nat.captive_portal']) {
+    l3.sev = 'fail'; l3.name = en ? 'Portal Login' : '需网页认证'; l3.sub = en ? 'Authenticate in browser' : '先打开浏览器认证'
+  } else {
+    if (map['nat.no_nat']) {
+      l3.sev = 'ok'; l3.name = en ? 'No NAT' : '无 NAT'; l3.sub = en ? 'Public IPv4' : '公网直连'
+    } else if (map['nat.easy']) {
+      l3.sev = 'ok'; l3.name = en ? 'Easy NAT' : '容易打洞'; l3.sub = en ? 'Cone mapping' : '锥型映射'
+    } else if (map['nat.hard']) {
+      l3.sev = 'warn'; l3.name = en ? 'Hard NAT' : '对称 NAT'; l3.sub = en ? 'Symmetric' : '端口变化'
+    } else if (map['nat.udp_blocked']) {
+      l3.sev = 'fail'; l3.name = en ? 'UDP Blocked' : 'UDP 受限'; l3.sub = en ? 'Relay only' : '仅能中继'
+    } else if (map['nat.via_proxy']) {
+      l3.sev = 'warn'; l3.name = en ? 'Skipped' : '代理跳过'; l3.sub = en ? 'Turn off TUN' : '关 TUN 重测'
+    } else if (map['nat.single_server']) {
+      l3.sev = 'info'; l3.name = en ? 'UDP Open' : 'UDP 可通'; l3.sub = en ? '1 STUN reply' : '单台响应'
+    }
+    if (
+      map['nat.bypassed_proxy_tun'] &&
+      (map['nat.no_nat'] || map['nat.easy'] || map['nat.hard'] || map['nat.single_server'])
+    ) {
+      l3.sub = en ? 'TUN bypassed' : '绕过 TUN 实测'
+    }
   }
   l3.metricVal = l3.name
   l3.metricSub = l3.sub

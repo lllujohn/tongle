@@ -511,3 +511,356 @@ func TestTTLAutoClose(t *testing.T) {
 		t.Fatal("expected Active=false after TTL close")
 	}
 }
+
+func TestLoopbackDownlinkBenchAndPrescription(t *testing.T) {
+	ln, err := Listen(context.Background(), ListenConfig{
+		BindIP: "127.0.0.1",
+		Port:   0,
+		TTL:    10 * time.Second,
+		Once:   true,
+	})
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	target, err := ParsePairingCode(ln.PrimaryCode())
+	if err != nil {
+		t.Fatalf("ParsePairingCode failed: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	res, err := RunBench(ctx, BenchConfig{
+		Target:      target,
+		Direction:   "downlink",
+		Duration:    250 * time.Millisecond,
+		BitrateMbps: 20,
+	})
+	if err != nil {
+		t.Fatalf("RunBench downlink failed: %v", err)
+	}
+	if !res.Reachable {
+		t.Fatalf("expected Reachable=true, got %+v", res)
+	}
+	if res.Direction != "downlink" {
+		t.Fatalf("expected Direction=downlink, got %q", res.Direction)
+	}
+	if res.PathMTU < 1380 {
+		t.Fatalf("expected PathMTU >= 1380, got %d (payload=%d)", res.PathMTU, res.MaxPayloadBytes)
+	}
+	if res.RecvPackets <= 0 {
+		t.Fatalf("expected RecvPackets > 0, got sent=%d recv=%d", res.SentPackets, res.RecvPackets)
+	}
+	if res.LossPct >= 5.0 {
+		t.Fatalf("expected LossPct < 5, got %.2f%% (sent=%d recv=%d)", res.LossPct, res.SentPackets, res.RecvPackets)
+	}
+	if len(res.FrameRTTMS) <= 5 {
+		t.Fatalf("expected len(FrameRTTMS) > 5, got %d", len(res.FrameRTTMS))
+	}
+	if res.AchievedMbps <= 0 {
+		t.Fatalf("expected AchievedMbps > 0, got %v", res.AchievedMbps)
+	}
+
+	fs := AnalyzeBench(res)
+	presc, ok := findFinding(fs, "probe.stream_prescription")
+	if !ok {
+		t.Fatalf("missing probe.stream_prescription finding: %+v", fs)
+	}
+	dirVal, ok := findEvidence(presc, "direction")
+	if !ok || dirVal != "downlink" {
+		t.Fatalf("expected direction=downlink evidence, got %q (ok=%v)", dirVal, ok)
+	}
+	if !strings.Contains(presc.Detail, "下行推流（被控端→本机）") {
+		t.Fatalf("expected downlink label in detail, got %q", presc.Detail)
+	}
+
+	if err := ln.Wait(); err != nil {
+		t.Fatalf("Wait returned error: %v", err)
+	}
+	stats := ln.Stats()
+	if stats.RunsCompleted != 1 {
+		t.Fatalf("expected RunsCompleted=1 (no double-count / no premature exit), got %d", stats.RunsCompleted)
+	}
+}
+
+func TestInvalidDirectionError(t *testing.T) {
+	target, err := ParsePairingCode("127.0.0.1:49152#abcdef012345")
+	if err != nil {
+		t.Fatalf("ParsePairingCode failed: %v", err)
+	}
+	if _, err := RunBench(context.Background(), BenchConfig{
+		Target:    target,
+		Direction: "sideways",
+	}); err == nil {
+		t.Fatal("expected error for invalid direction")
+	}
+}
+
+func TestForgedCookieDownlinkDropped(t *testing.T) {
+	ln, err := Listen(context.Background(), ListenConfig{
+		BindIP: "127.0.0.1",
+		Port:   0,
+		TTL:    5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	tok := ln.Token()
+	conn1, err := net.DialUDP("udp4", nil, ln.BoundAddr())
+	if err != nil {
+		t.Fatalf("DialUDP conn1 failed: %v", err)
+	}
+	defer conn1.Close()
+
+	conn2, err := net.DialUDP("udp4", nil, ln.BoundAddr())
+	if err != nil {
+		t.Fatalf("DialUDP conn2 failed: %v", err)
+	}
+	defer conn2.Close()
+
+	tx := make([]byte, 128)
+	rx := make([]byte, 2048)
+
+	// 先发 HelloV2（64B）验证拿到 56B Ack + Cookie。
+	helloPkt, err := EncodePacket(tx, Header{
+		Type:               TypeHello,
+		Seq:                1,
+		ClientSendUnixNano: time.Now().UnixNano(),
+	}, HelloV2Size, tok)
+	if err != nil {
+		t.Fatalf("EncodePacket hello failed: %v", err)
+	}
+	if _, err := conn1.Write(helloPkt); err != nil {
+		t.Fatalf("Write hello failed: %v", err)
+	}
+	_ = conn1.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	n, err := conn1.Read(rx)
+	if err != nil {
+		t.Fatalf("Read hello ack failed: %v", err)
+	}
+	if n != HelloAckV2Size || n > len(helloPkt) {
+		t.Fatalf("expected 56B HelloAckV2 (<= 64B), got %d", n)
+	}
+	_, _, goodCookie, hasCookie, err := DecodeHelloAckCookie(rx[:n], tok)
+	if err != nil || !hasCookie {
+		t.Fatalf("DecodeHelloAckCookie failed: hasCookie=%v err=%v", hasCookie, err)
+	}
+
+	// 同时验证传统 48B Hello 仍返回 48B（不放大）。
+	legacyHello, _ := EncodePacket(tx, Header{
+		Type:               TypeHello,
+		Seq:                2,
+		ClientSendUnixNano: time.Now().UnixNano(),
+	}, AckFullSize, tok)
+	if _, err := conn1.Write(legacyHello); err != nil {
+		t.Fatalf("Write legacy hello failed: %v", err)
+	}
+	_ = conn1.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	ln48, err := conn1.Read(rx)
+	if err != nil {
+		t.Fatalf("Read legacy hello ack failed: %v", err)
+	}
+	if ln48 != AckFullSize {
+		t.Fatalf("expected legacy 48B HelloAck, got %d", ln48)
+	}
+
+	servedBefore := ln.Stats().PacketsServed
+
+	var zeroCookie [CookieSize]byte
+	wrongCookie := goodCookie
+	wrongCookie[0] ^= 0x5a
+
+	zeroReq, _ := EncodeDownlinkReq(make([]byte, DownlinkReqSize), Header{Seq: 10}, DownlinkReq{
+		Cookie: zeroCookie, DurationMS: 300, BitrateMbps: 10, PayloadBytes: 1200,
+	}, tok)
+	wrongReq, _ := EncodeDownlinkReq(make([]byte, DownlinkReqSize), Header{Seq: 11}, DownlinkReq{
+		Cookie: wrongCookie, DurationMS: 300, BitrateMbps: 10, PayloadBytes: 1200,
+	}, tok)
+	shortReq, _ := EncodePacket(make([]byte, AckFullSize), Header{Type: TypeDownlinkReq, Seq: 12}, AckFullSize, tok)
+	badTokReq, _ := EncodeDownlinkReq(make([]byte, DownlinkReqSize), Header{Seq: 13}, DownlinkReq{
+		Cookie: goodCookie, DurationMS: 300, BitrateMbps: 10, PayloadBytes: 1200,
+	}, "wrongtoken12")
+	stolenReq, _ := EncodeDownlinkReq(make([]byte, DownlinkReqSize), Header{Seq: 14}, DownlinkReq{
+		Cookie: goodCookie, DurationMS: 300, BitrateMbps: 10, PayloadBytes: 1200,
+	}, tok)
+
+	dropCases := []struct {
+		name string
+		conn *net.UDPConn
+		pkt  []byte
+	}{
+		{"zero_cookie", conn1, zeroReq},
+		{"wrong_cookie", conn1, wrongReq},
+		{"truncated_req", conn1, shortReq},
+		{"wrong_token", conn1, badTokReq},
+		{"stolen_cookie_other_port", conn2, stolenReq},
+	}
+
+	for _, tc := range dropCases {
+		if _, err := tc.conn.Write(tc.pkt); err != nil {
+			t.Fatalf("%s write failed: %v", tc.name, err)
+		}
+		_ = tc.conn.SetReadDeadline(time.Now().Add(120 * time.Millisecond))
+		got, err := tc.conn.Read(rx)
+		if err == nil {
+			t.Fatalf("%s unexpectedly received %d bytes (amplification breach)", tc.name, got)
+		}
+	}
+
+	if got := ln.Stats().PacketsServed; got != servedBefore {
+		t.Fatalf("expected 0 packets served for forged requests, before=%d after=%d", servedBefore, got)
+	}
+}
+
+func TestDownlinkHeartbeatLossAbort(t *testing.T) {
+	ln, err := Listen(context.Background(), ListenConfig{
+		BindIP: "127.0.0.1",
+		Port:   0,
+		TTL:    10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	conn, err := net.DialUDP("udp4", nil, ln.BoundAddr())
+	if err != nil {
+		t.Fatalf("DialUDP failed: %v", err)
+	}
+	defer conn.Close()
+
+	tok := ln.Token()
+	tx := make([]byte, 128)
+	rx := make([]byte, 2048)
+
+	helloPkt, _ := EncodePacket(tx, Header{
+		Type:               TypeHello,
+		Seq:                1,
+		ClientSendUnixNano: time.Now().UnixNano(),
+	}, HelloV2Size, tok)
+	if _, err := conn.Write(helloPkt); err != nil {
+		t.Fatalf("Write hello failed: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	n, err := conn.Read(rx)
+	if err != nil {
+		t.Fatalf("Read hello ack failed: %v", err)
+	}
+	_, _, cookie, ok, err := DecodeHelloAckCookie(rx[:n], tok)
+	if err != nil || !ok {
+		t.Fatalf("DecodeHelloAckCookie failed: ok=%v err=%v", ok, err)
+	}
+
+	reqPkt, _ := EncodeDownlinkReq(tx, Header{
+		Seq:                2,
+		ClientSendUnixNano: time.Now().UnixNano(),
+	}, DownlinkReq{
+		Cookie:       cookie,
+		DurationMS:   4000,
+		BitrateMbps:  10,
+		PayloadBytes: 1200,
+	}, tok)
+	hbStopAt := time.Now()
+	if _, err := conn.Write(reqPkt); err != nil {
+		t.Fatalf("Write DownlinkReq failed: %v", err)
+	}
+
+	var dataCount int
+	var lastPktAt time.Time
+	deadline := hbStopAt.Add(2100 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		n, err := conn.Read(rx)
+		if err != nil {
+			continue
+		}
+		hdr, err := DecodeHeader(rx[:n], tok)
+		if err != nil {
+			continue
+		}
+		now := time.Now()
+		if hdr.Type == TypeDownlinkData {
+			dataCount++
+			lastPktAt = now
+		} else if hdr.Type == TypeDownlinkFin {
+			lastPktAt = now
+		}
+	}
+
+	if dataCount == 0 {
+		t.Fatal("expected at least 1 TypeDownlinkData packet before heartbeat timeout")
+	}
+	elapsed := lastPktAt.Sub(hbStopAt)
+	if elapsed > 1400*time.Millisecond {
+		t.Fatalf("listener kept sending packets too long after heartbeat loss: %v (> 1.4s)", elapsed)
+	}
+}
+
+func TestConsecutiveHighPacketRunsNoCutoff(t *testing.T) {
+	ln, err := Listen(context.Background(), ListenConfig{
+		BindIP:  "127.0.0.1",
+		Port:    0,
+		TTL:     30 * time.Second,
+		Once:    false,
+		MaxRuns: 5,
+	})
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	defer ln.Close()
+
+	target, err := ParsePairingCode(ln.PrimaryCode())
+	if err != nil {
+		t.Fatalf("ParsePairingCode failed: %v", err)
+	}
+
+	var totalSent int
+	for run := 1; run <= 2; run++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		res, err := RunBench(ctx, BenchConfig{
+			Target:      target,
+			Direction:   "uplink",
+			Duration:    2100 * time.Millisecond,
+			BitrateMbps: 50,
+		})
+		cancel()
+		if err != nil {
+			t.Fatalf("run %d failed: %v", run, err)
+		}
+		if !res.Reachable {
+			t.Fatalf("run %d not reachable: %+v", run, res)
+		}
+		if res.SentPackets < 9000 {
+			t.Fatalf("run %d sent too few packets: %d", run, res.SentPackets)
+		}
+		if res.LossPct >= 5.0 {
+			t.Fatalf("run %d loss too high: %.2f%% (sent=%d recv=%d)", run, res.LossPct, res.SentPackets, res.RecvPackets)
+		}
+		t.Logf("run %d: sent=%d recv=%d loss=%.2f%% mbps=%.2f mtu=%d", run, res.SentPackets, res.RecvPackets, res.LossPct, res.AchievedMbps, res.PathMTU)
+		totalSent += res.SentPackets
+	}
+
+	if totalSent <= 18000 {
+		t.Fatalf("expected cumulative sent packets > 18000, got %d", totalSent)
+	}
+	// 等待第二个 TypeBye 被异步 serve() 处理完。
+	var stats ListenerStats
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for {
+		stats = ln.Stats()
+		if stats.RunsCompleted == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if stats.RunsCompleted != 2 {
+		t.Fatalf("expected RunsCompleted=2, got %d", stats.RunsCompleted)
+	}
+	if stats.PacketsServed <= 18000 {
+		t.Fatalf("expected PacketsServed > 18000 (no 15k cutoff), got %d", stats.PacketsServed)
+	}
+}

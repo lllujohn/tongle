@@ -246,7 +246,7 @@ func TestWebUINewEndpointsAuthAndMesh(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	for _, path := range []string{"/api/mesh", "/api/probe/listen", "/api/probe/bench", "/api/fix/preview"} {
+	for _, path := range []string{"/api/mesh", "/api/probe/listen", "/api/probe/bench", "/api/proxy/override", "/api/fix/preview"} {
 		// 缺少 token -> 403
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+path, bytes.NewBufferString(`{}`))
 		rec := httptest.NewRecorder()
@@ -373,9 +373,10 @@ func TestWebUIProbeListenAndBenchLoopbackE2E(t *testing.T) {
 		t.Fatalf("status 响应异常（code=%d）：%s", rec.Code, rec.Body.String())
 	}
 
-	// bench with real copy_code
+	// bench with real copy_code (explicit downlink)
 	benchBody, _ := json.Marshal(map[string]any{
 		"pairing":      cand.CopyCode,
+		"direction":    "downlink",
 		"duration_ms":  200,
 		"bitrate_mbps": 10,
 		"redact":       true,
@@ -398,13 +399,35 @@ func TestWebUIProbeListenAndBenchLoopbackE2E(t *testing.T) {
 		t.Fatalf("/api/probe/bench section 异常：%+v", benchRep.Sections)
 	}
 	foundPresc := false
+	gotDir := ""
 	for _, f := range benchRep.Sections[0].Findings {
 		if f.ID == "probe.stream_prescription" {
 			foundPresc = true
+			for _, ev := range f.Evidence {
+				if ev.Key == "direction" {
+					gotDir = ev.Value
+				}
+			}
 		}
 	}
 	if !foundPresc {
 		t.Fatalf("/api/probe/bench 缺少 probe.stream_prescription：%+v", benchRep.Sections[0].Findings)
+	}
+	if gotDir != "downlink" {
+		t.Fatalf("/api/probe/bench direction 应为 downlink，实际 %q", gotDir)
+	}
+
+	// invalid direction -> 400
+	badDirBody, _ := json.Marshal(map[string]any{
+		"pairing":   cand.CopyCode,
+		"direction": "sideways",
+	})
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/bench", bytes.NewReader(badDirBody))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("非法 direction 应返回 400，实际 %d：%s", rec.Code, rec.Body.String())
 	}
 
 	// bad pairing code -> 400
@@ -458,5 +481,112 @@ func TestWebUIFixPreviewReadOnlyAndNoApply(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("POST %s 必须返回 404，实际 %d", forbiddenPath, rec.Code)
 		}
+	}
+}
+
+func TestWebUITailscaleNetcheckAndProxyOverride(t *testing.T) {
+	srv := newTestServer(t)
+	var gotTS tailscale.Config
+	srv.deps.TSCheck = func(cfg tailscale.Config) engine.Check {
+		gotTS = cfg
+		return stubCheck{
+			id:       "tailscale",
+			title:    "Tailscale 连接",
+			findings: []finding.Finding{finding.New("tailscale.derp_radar", finding.OK, "DERP 雷达正常")},
+		}
+	}
+	srv.deps.NewEnv = func(timeout time.Duration) *engine.Env {
+		return &engine.Env{
+			Platform: &platform.Fake{
+				Ifaces: []platform.Interface{
+					{Name: "utun4", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{netip.MustParsePrefix("100.101.2.3/32")}},
+					{Name: "easytier0", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{netip.MustParsePrefix("10.144.144.2/24"), netip.MustParsePrefix("fe80::1/64")}},
+				},
+			},
+			Exec:         sysexec.NewFake(),
+			CheckTimeout: timeout,
+		}
+	}
+	h := srv.Handler()
+
+	// /api/tailscale passes netcheck=true
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/tailscale", bytes.NewBufferString(`{"netcheck":true,"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !gotTS.Netcheck {
+		t.Fatalf("/api/tailscale netcheck 异常：code=%d cfg=%+v body=%s", rec.Code, gotTS, rec.Body.String())
+	}
+
+	// /api/proxy/override missing token -> 403
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/proxy/override", bytes.NewBufferString(`{"format":"clash-verge"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("无 token 请求 /api/proxy/override 应返回 403，实际 %d", rec.Code)
+	}
+
+	// /api/proxy/override invalid format -> 400
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/proxy/override", bytes.NewBufferString(`{"format":"bad"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("非法 format 应返回 400，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+
+	// /api/proxy/override clash-verge -> 200 YAML
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/proxy/override", bytes.NewBufferString(`{"format":"clash-verge"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clash-verge 应返回 200，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+	var clashResp proxyOverrideResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &clashResp); err != nil {
+		t.Fatalf("解析 clash-verge 响应失败：%v", err)
+	}
+	if clashResp.Filename != "tongle-clash-verge-override.yaml" || clashResp.Format != "clash-verge" {
+		t.Fatalf("clash-verge 元数据异常：%+v", clashResp)
+	}
+	if !strings.Contains(clashResp.Content, "route-exclude-address:") || !strings.Contains(clashResp.Content, "10.144.144.0/24") {
+		t.Fatalf("clash-verge YAML 内容异常：\n%s", clashResp.Content)
+	}
+	if strings.Contains(clashResp.Content, "fe80::") {
+		t.Fatalf("不应包含链路本地前缀：\n%s", clashResp.Content)
+	}
+
+	// /api/proxy/override sing-box -> 200 JSON
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/proxy/override", bytes.NewBufferString(`{"format":"sing-box"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sing-box 应返回 200，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+	var sbResp proxyOverrideResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &sbResp); err != nil {
+		t.Fatalf("解析 sing-box 响应失败：%v", err)
+	}
+	if sbResp.Filename != "tongle-sing-box-override.json" || sbResp.Format != "sing-box" {
+		t.Fatalf("sing-box 元数据异常：%+v", sbResp)
+	}
+	var doc struct {
+		Inbounds []struct {
+			RouteExcludeAddress []string `json:"route_exclude_address"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal([]byte(sbResp.Content), &doc); err != nil {
+		t.Fatalf("sing-box content 不是合法 JSON：%v\n%s", err, sbResp.Content)
+	}
+	foundMesh := false
+	for _, p := range doc.Inbounds[0].RouteExcludeAddress {
+		if p == "10.144.144.0/24" {
+			foundMesh = true
+		}
+	}
+	if !foundMesh {
+		t.Fatalf("sing-box 缺少 10.144.144.0/24：%v", doc.Inbounds[0].RouteExcludeAddress)
 	}
 }

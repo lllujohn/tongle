@@ -24,23 +24,33 @@ const (
 	ProtocolVersion uint8 = 1
 
 	// 报文类型。
-	TypeHello    uint8 = 1
-	TypeHelloAck uint8 = 2
-	TypeMTUProbe uint8 = 3
-	TypeMTUAck   uint8 = 4
-	TypeBurst    uint8 = 5
-	TypeBurstAck uint8 = 6
-	TypeBye      uint8 = 7
+	TypeHello             uint8 = 1
+	TypeHelloAck          uint8 = 2
+	TypeMTUProbe          uint8 = 3
+	TypeMTUAck            uint8 = 4
+	TypeBurst             uint8 = 5
+	TypeBurstAck          uint8 = 6
+	TypeBye               uint8 = 7
+	TypeDownlinkReq       uint8 = 8
+	TypeDownlinkData      uint8 = 9
+	TypeDownlinkHeartbeat uint8 = 10
+	TypeDownlinkFin       uint8 = 11
 
 	// Flags 位掩码。
 	FlagDFEnforced uint16 = 1 << 0
 
 	// 报文尺寸常量（字节）。
-	HeaderSize   = 36
-	AckBodySize  = 12 // 8B ServerRecvUnixNano + 4B ReceivedLen
-	AckFullSize  = HeaderSize + AckBodySize
-	IPv4Overhead = 28 // 20B IPv4 + 8B UDP
-	IPv6Overhead = 48 // 40B IPv6 + 8B UDP
+	HeaderSize            = 36
+	AckBodySize           = 12 // 8B ServerRecvUnixNano + 4B ReceivedLen
+	AckFullSize           = HeaderSize + AckBodySize
+	CookieSize            = 8
+	HelloV2Size           = 64
+	HelloAckV2Size        = AckFullSize + CookieSize // 56: 36B Header + 12B AckPayload + 8B Cookie
+	DownlinkReqSize       = 64                       // 36B Header + 8B Cookie + 2B DurationMS + 2B BitrateMbps + 2B PayloadBytes + 14B zero
+	DownlinkHeartbeatSize = 56                       // 36B Header + 8B Cookie + 12B zero
+	DownlinkFinSize       = 48                       // 36B Header + 4B TotalSentPackets + 4B TotalFrames + 4B ActualDurationMS
+	IPv4Overhead          = 28                       // 20B IPv4 + 8B UDP
+	IPv6Overhead          = 48                       // 40B IPv6 + 8B UDP
 
 	tokenMinLen  = 8
 	tokenMaxLen  = 64
@@ -185,7 +195,50 @@ func UnpackFrameMeta(meta uint32) (frameID, pktIdx uint16) {
 }
 
 func isValidMsgType(t uint8) bool {
-	return t >= TypeHello && t <= TypeBye
+	return t >= TypeHello && t <= TypeDownlinkFin
+}
+
+// computeCookie 计算绑定源 IP:端口与令牌的 8 字节防放大源地址 Cookie。
+func computeCookie(secret [16]byte, addr *net.UDPAddr, token string) [CookieSize]byte {
+	var ip16 [16]byte
+	var port uint16
+	if addr != nil {
+		if addr.IP != nil {
+			if ip := addr.IP.To16(); ip != nil {
+				copy(ip16[:], ip)
+			}
+		}
+		if addr.Port >= 0 && addr.Port <= 65535 {
+			port = uint16(addr.Port)
+		}
+	}
+	var portBE [2]byte
+	binary.BigEndian.PutUint16(portBE[:], port)
+
+	mac := hmac.New(sha256.New, secret[:])
+	_, _ = mac.Write(ip16[:])
+	_, _ = mac.Write(portBE[:])
+	_, _ = mac.Write([]byte(token))
+	var full [32]byte
+	mac.Sum(full[:0])
+	var out [CookieSize]byte
+	copy(out[:], full[:CookieSize])
+	return out
+}
+
+// DownlinkReq 描述下行压测请求报文正文。
+type DownlinkReq struct {
+	Cookie       [CookieSize]byte
+	DurationMS   uint16
+	BitrateMbps  uint16
+	PayloadBytes uint16
+}
+
+// DownlinkFin 描述下行压测结束统计报文正文。
+type DownlinkFin struct {
+	TotalSentPackets uint32
+	TotalFrames      uint32
+	ActualDurationMS uint32
 }
 
 func computeMAC(header28 []byte, token string) [macPrefixLen]byte {
@@ -333,4 +386,153 @@ func DecodeAck(src []byte, token string) (Header, AckPayload, error) {
 		}, nil
 	}
 	return hdr, AckPayload{}, nil
+}
+
+// EncodeHelloAckPacket 构造 TypeHelloAck 响应：
+// 请求 >= 56B 时返回 56B（附带 8B 源地址 Cookie）；请求 < 56B 时退化为 48B/36B，严格保证 len(resp) <= len(req)。
+func EncodeHelloAckPacket(dst []byte, req Header, flags uint16, serverRecvUnixNano int64, incomingLen int, cookie [CookieSize]byte, token string) ([]byte, error) {
+	if incomingLen < HelloAckV2Size {
+		return EncodeAckPacket(dst, req, TypeHelloAck, flags, serverRecvUnixNano, incomingLen, token)
+	}
+	if len(dst) < HelloAckV2Size {
+		return nil, fmt.Errorf("HelloAckV2 缓冲区太小：%d < %d", len(dst), HelloAckV2Size)
+	}
+	h := Header{
+		Version:            ProtocolVersion,
+		Type:               TypeHelloAck,
+		Flags:              flags,
+		Seq:                req.Seq,
+		FrameMeta:          req.FrameMeta,
+		ClientSendUnixNano: req.ClientSendUnixNano,
+		PayloadLen:         AckBodySize + CookieSize,
+	}
+	if err := EncodeHeader(dst[:HelloAckV2Size], h, token); err != nil {
+		return nil, err
+	}
+	binary.BigEndian.PutUint64(dst[HeaderSize:HeaderSize+8], uint64(serverRecvUnixNano))
+	binary.BigEndian.PutUint32(dst[HeaderSize+8:AckFullSize], uint32(incomingLen))
+	copy(dst[AckFullSize:HelloAckV2Size], cookie[:])
+	return dst[:HelloAckV2Size], nil
+}
+
+// DecodeHelloAckCookie 解析 TypeHelloAck 并提取可选的 8 字节源地址 Cookie。
+func DecodeHelloAckCookie(src []byte, token string) (Header, AckPayload, [CookieSize]byte, bool, error) {
+	hdr, ack, err := DecodeAck(src, token)
+	if err != nil {
+		return Header{}, AckPayload{}, [CookieSize]byte{}, false, err
+	}
+	var cookie [CookieSize]byte
+	if hdr.PayloadLen >= AckBodySize+CookieSize && len(src) >= HelloAckV2Size {
+		copy(cookie[:], src[AckFullSize:HelloAckV2Size])
+		return hdr, ack, cookie, true, nil
+	}
+	return hdr, ack, cookie, false, nil
+}
+
+// EncodeDownlinkReq 构造 64 字节下行压测请求报文。
+func EncodeDownlinkReq(dst []byte, h Header, req DownlinkReq, token string) ([]byte, error) {
+	if len(dst) < DownlinkReqSize {
+		return nil, fmt.Errorf("DownlinkReq 缓冲区太小：%d < %d", len(dst), DownlinkReqSize)
+	}
+	clear(dst[HeaderSize:DownlinkReqSize])
+	h.Version = ProtocolVersion
+	h.Type = TypeDownlinkReq
+	h.PayloadLen = DownlinkReqSize - HeaderSize
+	if err := EncodeHeader(dst[:DownlinkReqSize], h, token); err != nil {
+		return nil, err
+	}
+	copy(dst[HeaderSize:HeaderSize+CookieSize], req.Cookie[:])
+	binary.BigEndian.PutUint16(dst[HeaderSize+CookieSize:HeaderSize+CookieSize+2], req.DurationMS)
+	binary.BigEndian.PutUint16(dst[HeaderSize+CookieSize+2:HeaderSize+CookieSize+4], req.BitrateMbps)
+	binary.BigEndian.PutUint16(dst[HeaderSize+CookieSize+4:HeaderSize+CookieSize+6], req.PayloadBytes)
+	return dst[:DownlinkReqSize], nil
+}
+
+// DecodeDownlinkReq 解析并验证 64 字节下行压测请求报文（Cookie 需由调用方常量时间核验）。
+func DecodeDownlinkReq(src []byte, token string) (Header, DownlinkReq, error) {
+	if len(src) < DownlinkReqSize {
+		return Header{}, DownlinkReq{}, ErrInvalidPacket
+	}
+	hdr, err := DecodeHeader(src, token)
+	if err != nil {
+		return Header{}, DownlinkReq{}, err
+	}
+	if hdr.Type != TypeDownlinkReq || uint64(hdr.PayloadLen) > uint64(len(src)-HeaderSize) || hdr.PayloadLen < CookieSize+6 {
+		return Header{}, DownlinkReq{}, ErrInvalidPacket
+	}
+	var req DownlinkReq
+	copy(req.Cookie[:], src[HeaderSize:HeaderSize+CookieSize])
+	req.DurationMS = binary.BigEndian.Uint16(src[HeaderSize+CookieSize : HeaderSize+CookieSize+2])
+	req.BitrateMbps = binary.BigEndian.Uint16(src[HeaderSize+CookieSize+2 : HeaderSize+CookieSize+4])
+	req.PayloadBytes = binary.BigEndian.Uint16(src[HeaderSize+CookieSize+4 : HeaderSize+CookieSize+6])
+	return hdr, req, nil
+}
+
+// EncodeDownlinkHeartbeat 构造 56 字节下行保活心跳报文。
+func EncodeDownlinkHeartbeat(dst []byte, h Header, cookie [CookieSize]byte, token string) ([]byte, error) {
+	if len(dst) < DownlinkHeartbeatSize {
+		return nil, fmt.Errorf("DownlinkHeartbeat 缓冲区太小：%d < %d", len(dst), DownlinkHeartbeatSize)
+	}
+	clear(dst[HeaderSize:DownlinkHeartbeatSize])
+	h.Version = ProtocolVersion
+	h.Type = TypeDownlinkHeartbeat
+	h.PayloadLen = DownlinkHeartbeatSize - HeaderSize
+	if err := EncodeHeader(dst[:DownlinkHeartbeatSize], h, token); err != nil {
+		return nil, err
+	}
+	copy(dst[HeaderSize:HeaderSize+CookieSize], cookie[:])
+	return dst[:DownlinkHeartbeatSize], nil
+}
+
+// DecodeDownlinkHeartbeat 解析并验证 56 字节下行保活心跳报文（Cookie 需由调用方常量时间核验）。
+func DecodeDownlinkHeartbeat(src []byte, token string) (Header, [CookieSize]byte, error) {
+	if len(src) < DownlinkHeartbeatSize {
+		return Header{}, [CookieSize]byte{}, ErrInvalidPacket
+	}
+	hdr, err := DecodeHeader(src, token)
+	if err != nil {
+		return Header{}, [CookieSize]byte{}, err
+	}
+	if hdr.Type != TypeDownlinkHeartbeat || uint64(hdr.PayloadLen) > uint64(len(src)-HeaderSize) || hdr.PayloadLen < CookieSize {
+		return Header{}, [CookieSize]byte{}, ErrInvalidPacket
+	}
+	var cookie [CookieSize]byte
+	copy(cookie[:], src[HeaderSize:HeaderSize+CookieSize])
+	return hdr, cookie, nil
+}
+
+// EncodeDownlinkFin 构造 48 字节下行结束统计报文。
+func EncodeDownlinkFin(dst []byte, h Header, fin DownlinkFin, token string) ([]byte, error) {
+	if len(dst) < DownlinkFinSize {
+		return nil, fmt.Errorf("DownlinkFin 缓冲区太小：%d < %d", len(dst), DownlinkFinSize)
+	}
+	h.Version = ProtocolVersion
+	h.Type = TypeDownlinkFin
+	h.PayloadLen = DownlinkFinSize - HeaderSize
+	if err := EncodeHeader(dst[:DownlinkFinSize], h, token); err != nil {
+		return nil, err
+	}
+	binary.BigEndian.PutUint32(dst[HeaderSize:HeaderSize+4], fin.TotalSentPackets)
+	binary.BigEndian.PutUint32(dst[HeaderSize+4:HeaderSize+8], fin.TotalFrames)
+	binary.BigEndian.PutUint32(dst[HeaderSize+8:DownlinkFinSize], fin.ActualDurationMS)
+	return dst[:DownlinkFinSize], nil
+}
+
+// DecodeDownlinkFin 解析并验证 48 字节下行结束统计报文。
+func DecodeDownlinkFin(src []byte, token string) (Header, DownlinkFin, error) {
+	if len(src) < DownlinkFinSize {
+		return Header{}, DownlinkFin{}, ErrInvalidPacket
+	}
+	hdr, err := DecodeHeader(src, token)
+	if err != nil {
+		return Header{}, DownlinkFin{}, err
+	}
+	if hdr.Type != TypeDownlinkFin || uint64(hdr.PayloadLen) > uint64(len(src)-HeaderSize) || hdr.PayloadLen < 12 {
+		return Header{}, DownlinkFin{}, ErrInvalidPacket
+	}
+	return hdr, DownlinkFin{
+		TotalSentPackets: binary.BigEndian.Uint32(src[HeaderSize : HeaderSize+4]),
+		TotalFrames:      binary.BigEndian.Uint32(src[HeaderSize+4 : HeaderSize+8]),
+		ActualDurationMS: binary.BigEndian.Uint32(src[HeaderSize+8 : DownlinkFinSize]),
+	}, nil
 }

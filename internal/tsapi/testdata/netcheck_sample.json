@@ -1,0 +1,40 @@
+# Warning: client version "1.104.7" != tailscaled server version "1.104.6" {ignored}
+# Warning: UDP probe fell back to cached socket state
+{
+  "Now": "2026-12-28T05:30:00Z",
+  "UDP": true,
+  "IPv6": true,
+  "IPv4": true,
+  "IPv6CanSend": true,
+  "IPv4CanSend": true,
+  "OSHasIPv6": true,
+  "ICMPv4": false,
+  "MappingVariesByDestIP": true,
+  "UPnP": true,
+  "PMP": false,
+  "PCP": true,
+  "CaptivePortal": false,
+  "PreferredDERP": 20,
+  "RegionLatency": {
+    "1": 215600000,
+    "3": 92400000,
+    "7": 67800000,
+    "12": 182000000,
+    "20": 34200000,
+    "901": 18400000,
+    "55": 0
+  },
+  "RegionV4Latency": {
+    "1": 215600000,
+    "3": 92400000,
+    "7": 67800000,
+    "20": 34200000,
+    "901": 18400000
+  },
+  "RegionV6Latency": {
+    "7": 61200000,
+    "20": 29800000
+  },
+  "GlobalV4": "203.0.113.10:41641",
+  "GlobalV6": "[2001:db8::10]:41641"
+}

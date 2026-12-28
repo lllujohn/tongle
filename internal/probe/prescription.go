@@ -147,11 +147,19 @@ func AnalyzeBench(res BenchResult) []finding.Finding {
 		prescSev = finding.OK
 	}
 
+	dir := "uplink"
+	dirLabel := "上行发包（本机→对端）"
+	if res.Direction == "downlink" {
+		dir = "downlink"
+		dirLabel = "下行推流（被控端→本机）"
+	}
+
 	out = append(out, finding.New("probe.stream_prescription", prescSev,
 		fmt.Sprintf("串流推荐处方：%s，码率 %d Mbps", recRes, recMbps)).
-		WithDetail("综合实测吞吐 %.1f Mbps、路径 MTU %d B、P50/P95/P99 延迟 %.1f / %.1f / %.1f ms。建议 Moonlight 设为 `%s`、码率 `%d Mbps`，Sunshine 封包大小设为 `%d`；RDP Shortpath：%s。",
-			res.AchievedMbps, res.PathMTU, res.RTTP50MS, res.RTTP95MS, res.RTTP99MS,
+		WithDetail("测试方向：%s。综合实测吞吐 %.1f Mbps、路径 MTU %d B、P50/P95/P99 延迟 %.1f / %.1f / %.1f ms。建议 Moonlight 设为 `%s`、码率 `%d Mbps`，Sunshine 封包大小设为 `%d`；RDP Shortpath：%s。",
+			dirLabel, res.AchievedMbps, res.PathMTU, res.RTTP50MS, res.RTTP95MS, res.RTTP99MS,
 			recRes, recMbps, sunshinePktSize, rdpStatus).
+		WithEvidence("direction", dir).
 		WithEvidence("path_mtu", strconv.Itoa(res.PathMTU)).
 		WithEvidence("rtt_p50_ms", fmtFloat1(res.RTTP50MS)).
 		WithEvidence("rtt_p95_ms", fmtFloat1(res.RTTP95MS)).

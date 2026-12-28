@@ -51,7 +51,8 @@
 - **多组网与代理 TUN 冲突**：查内核真实路由表，识别 Clash / Mihomo / sing-box 是否吞掉了 Tailscale、EasyTier、ZeroTier、WireGuard 的虚拟网段，并给出动态排除处方（`route-exclude-address` / `IP-CIDR,DIRECT`）。
 - **串流场景预设与半通状态**：`--profile moonlight|rdp|rustdesk|parsec|ssh` 直达对应端口组；当 Sunshine 配对端口通、48010 串流会话端口不通时，直接指出“能配对、一开就黑屏”的根因。
 - **本机远控 / 串流宿主自检**：`tongle stream` 只读探测 Sunshine / Apollo、RDP、VNC、RustDesk、SSH 就绪度，提示是否已有组网虚拟网卡保护，避免在校园网 / 公共 Wi-Fi 直接暴露 3389。
-- **真假直连与 NAT 穿透判断**：多台公共 STUN 实测 UDP 出站与锥体类型，并结合 `tailscale status` / `--ping` 揪出“同校却绕远路中继”的瓶颈。
+- **真假直连、DERP 雷达与物理网卡绕过 STUN**：多台公共 STUN 实测 UDP 出站与锥体类型——开着代理 TUN 时优先绑定物理默认网卡（`IP_BOUND_IF` / `IP_UNICAST_IF` / `SO_BINDTODEVICE`）+ 直连 DNS `A` 实测真实 NAT，并在全阻断时做只读 Captive Portal 认证检测；配合 `tailscale --ping --netcheck` 绘出最近 DERP 中继延迟雷达，并识别“代理套 DERP”双层隧道。
+- **零隐私读取配置审计与最小覆写导出**：结构化检查 Clash Verge Rev / mihomo / sing-box 的排除字段（绝不读取节点、订阅或密钥），通过 `tongle proxy-check --print-override` 或 Web UI 一键导出最小 Merge YAML / sing-box JSON 覆写片段。
 - **公网 IPv6 真连通验证**：区分“仅分配了地址但出不去”与“公网 IPv6 真实可直连”。
 
 ---
@@ -85,12 +86,12 @@
 | `tongle firewall` | 检查本机防火墙状态、网卡网络类别与远控/串流端口入站策略（只读） |
 | `tongle peer <对方IP>` | 检测同网段两台设备是否被校园网二层隔离（支持 `--ports 3389,22`） |
 | `tongle peer <对方IP> --profile moonlight` | 按远控 / 串流协议预设探测端口；可选 `moonlight`、`rdp`、`rustdesk`、`parsec`、`ssh` |
-| `tongle proxy-check` | 检查代理软件 TUN 路由与 DNS fake-ip 是否与组网冲突 |
-| `tongle tailscale`（或 `tongle ts --ping`） | 查看各节点直连/中继状态并实测真实往返延迟 |
+| `tongle proxy-check` | 检查代理软件 TUN 路由、DNS fake-ip 与本地排除规则结构（支持 `--print-override [--override-format clash-verge\|sing-box]` 导出最小覆写配置） |
+| `tongle tailscale`（或 `tongle ts --ping --netcheck`） | 查看各节点直连/中继状态、实测真实往返延迟，并生成 DERP 中继延迟雷达（告警“代理套 DERP”） |
 | `tongle mesh` | 检查 EasyTier / ZeroTier / WireGuard 异地组网状态（只读） |
 | `tongle stream` | 检查本机 Sunshine / RDP / VNC / RustDesk / SSH 宿主就绪度与暴露风险 |
-| `tongle listen` | 启动带一次性口令的临时 UDP 串流探针服务端（默认 90s 自动退出） |
-| `tongle bench <IP:端口#口令>` | 向对端 `tongle listen` 发起 DF-MTU 与 60fps 突发抖动实测，输出串流处方 |
+| `tongle listen` | 启动带一次性口令与 Cookie 防放大的临时 UDP 串流探针服务端（4MB 缓冲，默认 90s 自动退出） |
+| `tongle bench <IP:端口#口令>` | 向对端 `tongle listen` 发起双向 DF-MTU 与 60fps 突发抖动实测（`--direction downlink\|uplink`，默认 `downlink`），输出串流处方 |
 | `tongle fix preview` | 100% 只读预览针对当前系统的组网安全加固计划与命令（`tongle fix` 默认执行此子命令） |
 | `tongle fix apply <action-id>` | 显式确认后应用加固计划（执行前原子保存快照，中途失败自动回滚） |
 | `tongle fix snapshots` / `tongle fix restore --last` | 查看已保存的加固快照，或按最近/指定快照 ID 一键回滚 |
@@ -134,15 +135,17 @@ v0.3（已落地）
   换算最佳串流码率与 Sunshine Packet Size 处方
       │
       ▼
-v1.0（核心已落地）
-  internal/checks/{firewall,mesh} + internal/diff（tongle diff）
-  internal/change 事务式防火墙/组网加固预览与 JSON 快照一键回滚
+v1.0.0（核心就绪，待发布）
+  物理网卡绕过 TUN 的 STUN + 只读 Captive Portal 探测
+  双向 60fps UDP 探针（downlink/uplink，4MB 缓冲 + Cookie 防放大）
+  DERP 延迟雷达（--netcheck）+ 零隐私代理配置审计与覆写导出
+  internal/checks/{firewall,mesh} + internal/diff + 事务式加固预览与回滚
   Web UI 永久保持只读 dry-run 预览
 ```
 
 - **v0.2（已落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
 - **v0.3（已落地）**：双端 90s 带认证临时 UDP 探针（`tongle listen` / `tongle bench`），实测 DF-MTU 分片黑洞与 60fps 视频突发帧抖动，输出串流处方。
-- **v1.0（核心已落地）**：`firewall` / `mesh` 深度检查、`proxy.dns_fakeip_hijack`、`tongle diff` 改前改后对比、`internal/change` 事务式加固预览与快照一键回滚（Web UI 永久保持只读 dry-run 预览）。
+- **v1.0.0（核心就绪，待发布）**：物理网卡绕过代理 TUN 的 STUN 与只读 Captive Portal 检测、Cookie 防放大双向 60fps UDP 探针（`--direction downlink|uplink`）、Tailscale DERP 延迟雷达与“代理套 DERP”告警、零隐私代理配置审计与最小覆写导出（`--print-override` / `/api/proxy/override`），以及 `firewall` / `mesh` 深度检查、`tongle diff`、`internal/change` 事务式加固预览与快照回滚（Web UI 永久保持只读预览）。
 
 - [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md) · [任务清单](docs/tasks/INDEX.md)
 - 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

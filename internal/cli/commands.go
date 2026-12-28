@@ -26,8 +26,10 @@ import (
 	"github.com/lllujohn/tongle/internal/diff"
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/netx"
 	"github.com/lllujohn/tongle/internal/platform"
 	"github.com/lllujohn/tongle/internal/probe"
+	"github.com/lllujohn/tongle/internal/proxycfg"
 	"github.com/lllujohn/tongle/internal/redact"
 	"github.com/lllujohn/tongle/internal/version"
 	"github.com/lllujohn/tongle/internal/webui"
@@ -129,15 +131,47 @@ func parsePeerTarget(raw string) (netip.Addr, error) {
 
 func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var targets []string
+	var printOverride bool
+	var overrideFormat string
 	cmd := &cobra.Command{
 		Use:   "proxy-check",
 		Short: "检查代理软件（Clash 等 TUN 模式）会不会和 Tailscale 打架",
-		Args:  cobra.NoArgs,
+		Example: `  tongle proxy-check
+  tongle proxy-check --print-override
+  tongle proxy-check --print-override --override-format sing-box -o tongle-sing-box-override.json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if printOverride {
+				format := strings.ToLower(strings.TrimSpace(overrideFormat))
+				if format != "clash-verge" && format != "sing-box" {
+					*exit = ExitError
+					return fmt.Errorf("无效的覆写格式 %q；请使用 clash-verge 或 sing-box", overrideFormat)
+				}
+				var ifaces []platform.Interface
+				if deps.newEnv != nil {
+					if env := deps.newEnv(g.timeout); env != nil && env.Platform != nil {
+						ifaces, _ = env.Platform.Interfaces(cmd.Context())
+					}
+				}
+				prefixes := collectMeshPrefixes(ifaces)
+				var content string
+				if format == "sing-box" {
+					content = proxycfg.GenerateSingBoxTUNOverrideJSON(prefixes) + "\n"
+				} else {
+					content = proxycfg.GenerateClashVergeMergeYAML(prefixes, runtime.GOOS) + "\n"
+				}
+				if err := writeCLIOutput(cmd, g, []byte(content)); err != nil {
+					*exit = ExitError
+					return err
+				}
+				*exit = ExitOK
+				return nil
+			}
 			var ips []netip.Addr
 			for _, t := range targets {
 				ip, err := netip.ParseAddr(t)
 				if err != nil {
+					*exit = ExitError
 					return fmt.Errorf("--target %q 不是有效的 IP 地址", t)
 				}
 				ips = append(ips, ip.Unmap())
@@ -147,22 +181,54 @@ func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Comman
 		},
 	}
 	cmd.Flags().StringSliceVar(&targets, "target", nil, "指定要检查的 Tailscale IP（默认自动发现）")
+	cmd.Flags().BoolVar(&printOverride, "print-override", false, "输出可直接导入代理客户端的组网/STUN 排除覆写配置（不含节点、订阅或密钥）")
+	cmd.Flags().StringVar(&overrideFormat, "override-format", "clash-verge", "覆写配置格式：clash-verge 或 sing-box（需配合 --print-override）")
 	return cmd
+}
+
+func collectMeshPrefixes(ifaces []platform.Interface) []string {
+	var out []string
+	for _, it := range ifaces {
+		if !it.Up || !platform.IsMeshTunnel(it) {
+			continue
+		}
+		for _, p := range it.Addrs {
+			if !p.IsValid() {
+				continue
+			}
+			addr := p.Addr().Unmap()
+			bits := p.Bits()
+			if p.Addr().Is4In6() && bits >= 96 {
+				bits -= 96
+			}
+			cls := netx.Classify(addr)
+			if cls == netx.ClassLoopback || cls == netx.ClassLinkLocal || cls == netx.ClassInvalid {
+				continue
+			}
+			if bits <= 0 || (addr.Is4() && bits >= 32) || (addr.Is6() && bits >= 128) {
+				continue
+			}
+			out = append(out, netip.PrefixFrom(addr, bits).Masked().String())
+		}
+	}
+	return out
 }
 
 func newTailscaleCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var ping bool
+	var netcheck bool
 	cmd := &cobra.Command{
 		Use:     "tailscale",
 		Aliases: []string{"ts"},
 		Short:   "看每台 Tailscale 设备是直连还是走中继",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			*exit = run(cmd, g, deps, "tailscale", []engine.Check{deps.tsCheck(tailscale.Config{Ping: ping})})
+			*exit = run(cmd, g, deps, "tailscale", []engine.Check{deps.tsCheck(tailscale.Config{Ping: ping, Netcheck: netcheck})})
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&ping, "ping", false, "逐台 ping 一次，得到真实的连接方式和延迟（更准但更慢）")
+	cmd.Flags().BoolVar(&netcheck, "netcheck", false, "执行 tailscale netcheck，探测各 DERP 中继延迟并生成雷达摘要")
 	return cmd
 }
 
@@ -296,13 +362,20 @@ func (c probeBenchCheck) Run(ctx context.Context, _ *engine.Env) []finding.Findi
 func newBenchCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 	var duration time.Duration
 	var bitrate int
+	var direction string
 	cmd := &cobra.Command{
 		Use:   "bench <IP:端口#口令>",
-		Short: "向对端 `tongle listen` 发起实测：DF-MTU、60fps 突发抖动与串流码率处方",
+		Short: "向对端 `tongle listen` 发起双向实测：DF-MTU、60fps 突发抖动与串流码率处方",
 		Example: `  tongle bench 100.101.2.3:48921#a1b2c3d4e5f6
-  tongle bench 100.101.2.3:48921#a1b2c3d4e5f6 --duration 3s --bitrate 30`,
+  tongle bench 100.101.2.3:48921#a1b2c3d4e5f6 --direction downlink --duration 3s --bitrate 30
+  tongle bench 100.101.2.3:48921#a1b2c3d4e5f6 --direction uplink --duration 3s --bitrate 30`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := strings.ToLower(strings.TrimSpace(direction))
+			if dir != "downlink" && dir != "uplink" {
+				*exit = ExitError
+				return fmt.Errorf("无效的测速方向 %q；请使用 downlink 或 uplink", direction)
+			}
 			target, err := probe.ParsePairingCode(args[0])
 			if err != nil {
 				*exit = ExitError
@@ -311,6 +384,7 @@ func newBenchCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 			check := probeBenchCheck{
 				cfg: probe.BenchConfig{
 					Target:      target,
+					Direction:   dir,
 					Duration:    duration,
 					BitrateMbps: bitrate,
 				},
@@ -319,6 +393,7 @@ func newBenchCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&direction, "direction", "downlink", "测速方向：downlink（模拟被控端推流到本机，默认）或 uplink（本机发包到对端）")
 	cmd.Flags().DurationVar(&duration, "duration", 2400*time.Millisecond, "60fps 突发压测时长（默认 2400ms，范围 150ms–8s）")
 	cmd.Flags().IntVar(&bitrate, "bitrate", 20, "模拟串流码率 Mbps（默认 20，范围 2–50）")
 	return cmd

@@ -1,0 +1,41 @@
+{
+  "dns": {
+    "fakeip": {
+      "enabled": true,
+      "inet4_range": "198.18.0.0/15"
+    },
+    "servers": [
+      {
+        "tag": "secret-dns",
+        "address": "https://sub.secret.example/token_abc123"
+      }
+    ]
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "stack": "system",
+      "route_exclude_address": [
+        "100.64.0.0/10",
+        "secret.node.example"
+      ],
+      "inet6_route_exclude_address": [
+        "fd7a:115c:a1e0::/48"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "proxy",
+      "server": "secret.node.example",
+      "uuid": "SECRET_UUID_9999",
+      "password": "SUPER_SECRET_PASS"
+    }
+  ],
+  "experimental": {
+    "clash_api": {
+      "secret": "ADMIN_SECRET_42"
+    }
+  }
+}

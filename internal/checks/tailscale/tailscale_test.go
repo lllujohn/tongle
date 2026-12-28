@@ -205,3 +205,228 @@ func TestAnalyzeSelfStatusWording(t *testing.T) {
 		})
 	}
 }
+
+func boolPtr(v bool) *bool { return &v }
+
+func TestAnalyzeDERPRadarTiers(t *testing.T) {
+	st := &tsapi.Status{BackendState: "Running"}
+	cases := []struct {
+		name     string
+		rep      *tsapi.NetcheckReport
+		wantSev  finding.Severity
+		wantBest string
+		wantRTT  string
+		wantCSV  string
+		wantFix  bool
+	}{
+		{
+			name: "ok under 80ms",
+			rep: &tsapi.NetcheckReport{
+				UDP:                   true,
+				IPv4:                  true,
+				IPv6:                  true,
+				MappingVariesByDestIP: boolPtr(false),
+				UPnP:                  boolPtr(true),
+				PreferredDERP:         20,
+				RegionLatency: map[string]int64{
+					"20": 34_200_000,
+					"7":  68_100_000,
+					"3":  92_400_000,
+					"28": 105_000_000,
+					"1":  210_000_000,
+					"4":  220_000_000,
+					"9":  250_000_000,
+				},
+			},
+			wantSev:  finding.OK,
+			wantBest: "hkg",
+			wantRTT:  "34",
+			wantCSV:  "hkg:中国香港:34:1,tok:东京:68:0,sin:新加坡:92:0,seo:首尔:105:0,nyc:纽约:210:0,fra:法兰克福:220:0",
+			wantFix:  false,
+		},
+		{
+			name: "info between 81 and 160ms",
+			rep: &tsapi.NetcheckReport{
+				UDP:           true,
+				IPv4:          true,
+				IPv6:          false,
+				PreferredDERP: 3,
+				RegionLatency: map[string]int64{
+					"3": 120_000_000,
+					"7": 145_000_000,
+				},
+			},
+			wantSev:  finding.Info,
+			wantBest: "sin",
+			wantRTT:  "120",
+			wantCSV:  "sin:新加坡:120:1,tok:东京:145:0",
+			wantFix:  false,
+		},
+		{
+			name: "warn over 160ms",
+			rep: &tsapi.NetcheckReport{
+				UDP:                   false,
+				IPv4:                  true,
+				IPv6:                  false,
+				MappingVariesByDestIP: boolPtr(true),
+				PreferredDERP:         1,
+				RegionLatency: map[string]int64{
+					"1": 215_000_000,
+				},
+			},
+			wantSev:  finding.Warn,
+			wantBest: "nyc",
+			wantRTT:  "215",
+			wantCSV:  "nyc:纽约:215:1",
+			wantFix:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := byID(Analyze(Facts{Status: st, NetcheckRequested: true, Netcheck: tc.rep}))
+			radars := m["tailscale.derp_radar"]
+			if len(radars) != 1 {
+				t.Fatalf("期望 1 条 tailscale.derp_radar，得到 %d", len(radars))
+			}
+			fnd := radars[0]
+			if fnd.Severity != tc.wantSev {
+				t.Errorf("Severity = %v，期望 %v", fnd.Severity, tc.wantSev)
+			}
+			if !hasEvidence(fnd, "best_derp", tc.wantBest) || !hasEvidence(fnd, "best_rtt_ms", tc.wantRTT) {
+				t.Errorf("best 证据错误：%+v", fnd.Evidence)
+			}
+			if !hasEvidence(fnd, "derp_top_csv", tc.wantCSV) {
+				t.Errorf("derp_top_csv 证据错误：%+v，期望 %q", fnd.Evidence, tc.wantCSV)
+			}
+			if tc.wantFix && len(fnd.Fix) == 0 {
+				t.Errorf("超过 160ms 时应提供修复建议")
+			}
+			if !tc.wantFix && len(fnd.Fix) != 0 {
+				t.Errorf("<= 160ms 时不应附带高延迟修复建议：%v", fnd.Fix)
+			}
+		})
+	}
+}
+
+func TestAnalyzeDERPViaProxy(t *testing.T) {
+	st := loadSampleStatus(t)
+	ifaces := []platform.Interface{
+		{Name: "en0", DisplayName: "Wi-Fi", Up: true, Kind: platform.KindWiFi,
+			Addrs: []netip.Prefix{netip.MustParsePrefix("10.20.3.4/16")}},
+	}
+	m := byID(Analyze(Facts{Status: st, Ifaces: ifaces, ProxyTUNLabel: "Mihomo（utun9）"}))
+	got := m["tailscale.derp_via_proxy"]
+	if len(got) != 1 {
+		t.Fatalf("期望 1 条 tailscale.derp_via_proxy，得到 %d", len(got))
+	}
+	fnd := got[0]
+	if fnd.Severity != finding.Warn {
+		t.Errorf("Severity = %v，期望 Warn", fnd.Severity)
+	}
+	if !strings.Contains(fnd.Title, "Mihomo（utun9）") {
+		t.Errorf("Title 未包含代理网卡名：%q", fnd.Title)
+	}
+	if !hasEvidence(fnd, "proxy_tun", "Mihomo（utun9）") {
+		t.Errorf("缺少 proxy_tun 证据：%+v", fnd.Evidence)
+	}
+	if !hasEvidence(fnd, "relayed_peers", "desktop-463i93p") {
+		t.Errorf("relayed_peers 证据异常：%+v", fnd.Evidence)
+	}
+	fixText := strings.Join(fnd.Fix, "\n")
+	if !strings.Contains(fixText, "PROCESS-NAME,tailscaled,DIRECT") || !strings.Contains(fixText, "tailscaled.exe,DIRECT") {
+		t.Errorf("Fix 缺少进程直连规则：%s", fixText)
+	}
+}
+
+func TestRunWithNetcheckAndProxyTUN(t *testing.T) {
+	statusRaw, err := os.ReadFile(filepath.Join("..", "..", "tsapi", "testdata", "status_running.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ncRaw, err := os.ReadFile(filepath.Join("..", "..", "tsapi", "testdata", "netcheck_sample.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fk := sysexec.NewFake()
+	fk.Set(string(statusRaw), "tailscale", "status", "--json")
+	fk.Set(string(ncRaw), "tailscale", "netcheck", "--format=json")
+	fk.Set("pong from desktop-463i93p (100.101.1.3) via DERP(hkg) in 88ms\n",
+		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.3")
+	fk.Set("pong from ipad (100.101.1.4) via [2001:da8:1:2::9]:41641 in 4ms\n",
+		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.4")
+	fk.Set("timed out\n",
+		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.5")
+
+	env := &engine.Env{
+		Platform: &platform.Fake{
+			TailscalePath: "tailscale",
+			Ifaces: []platform.Interface{
+				{Name: "en0", DisplayName: "Wi-Fi", Up: true, Kind: platform.KindWiFi,
+					Addrs: []netip.Prefix{netip.MustParsePrefix("10.20.3.4/16")}},
+				{Name: "utun9", DisplayName: "Mihomo", Up: true, Kind: platform.KindTunnel,
+					Addrs: []netip.Prefix{netip.MustParsePrefix("198.18.0.1/16")}},
+			},
+			RoutesTo: map[netip.Addr]platform.Route{
+				netip.MustParseAddr("1.1.1.1"): {Iface: "utun9"},
+			},
+		},
+		Exec: fk,
+	}
+
+	fs := New(Config{Ping: true, Netcheck: true}).Run(context.Background(), env)
+	m := byID(fs)
+	if len(m["tailscale.derp_radar"]) != 1 || m["tailscale.derp_radar"][0].Severity != finding.OK {
+		t.Fatalf("应输出 OK 级 tailscale.derp_radar：%+v", m["tailscale.derp_radar"])
+	}
+	if len(m["tailscale.derp_via_proxy"]) != 1 {
+		t.Fatalf("应输出 tailscale.derp_via_proxy：%+v", m["tailscale.derp_via_proxy"])
+	}
+	if !hasEvidence(m["tailscale.derp_via_proxy"][0], "proxy_tun", "Mihomo（utun9）") {
+		t.Errorf("proxy_tun 证据错误：%+v", m["tailscale.derp_via_proxy"][0].Evidence)
+	}
+}
+
+func TestDetectProxyTUNIgnoresMeshAndUnsupported(t *testing.T) {
+	// 组网网卡（Tailscale / WireGuard）不应被误判为代理 TUN
+	meshEnv := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: []platform.Interface{
+				{Name: "utun4", DisplayName: "Tailscale", Up: true, Kind: platform.KindTunnel,
+					Addrs: []netip.Prefix{netip.MustParsePrefix("100.101.1.2/32")}},
+			},
+			RoutesTo: map[netip.Addr]platform.Route{
+				netip.MustParseAddr("1.1.1.1"): {Iface: "utun4"},
+			},
+		},
+	}
+	if got := detectProxyTUN(context.Background(), meshEnv, meshEnv.Platform.(*platform.Fake).Ifaces); got != "" {
+		t.Errorf("Tailscale 网卡不应被误判为代理 TUN：%q", got)
+	}
+
+	// RouteTo 未实现时回退到 RouteTable 拆分路由检测，也支持两边都未实现时静默返回空
+	tableEnv := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: []platform.Interface{
+				{Name: "utun8", DisplayName: "sing-box", Up: true, Kind: platform.KindTunnel},
+			},
+			RouteToErr: platform.ErrNotImplemented,
+			Table4: []platform.Route{
+				{Dst: netip.MustParsePrefix("0.0.0.0/1"), Iface: "utun8"},
+			},
+		},
+	}
+	if got := detectProxyTUN(context.Background(), tableEnv, tableEnv.Platform.(*platform.Fake).Ifaces); got != "sing-box（utun8）" {
+		t.Errorf("拆分路由回退检测失败：%q", got)
+	}
+
+	unsupEnv := &engine.Env{
+		Platform: &platform.Fake{
+			RouteToErr: platform.ErrUnsupported,
+			TableErr:   platform.ErrUnsupported,
+		},
+	}
+	if got := detectProxyTUN(context.Background(), unsupEnv, nil); got != "" {
+		t.Errorf("ErrUnsupported 应返回空：%q", got)
+	}
+}
