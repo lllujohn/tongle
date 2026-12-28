@@ -1,0 +1,44 @@
+[
+  {
+    "address": "62f865ae71",
+    "latency": 120,
+    "role": "PLANET",
+    "version": "1.14.0",
+    "paths": [
+      {
+        "active": true,
+        "address": "203.0.113.1/9993",
+        "expired": false,
+        "preferred": true
+      }
+    ]
+  },
+  {
+    "address": "a1b2c3d4e5",
+    "latency": 18,
+    "role": "LEAF",
+    "version": "1.14.0",
+    "paths": [
+      {
+        "active": true,
+        "address": "198.51.100.20/9993",
+        "expired": false,
+        "preferred": true
+      }
+    ]
+  },
+  {
+    "address": "f0e1d2c3b4",
+    "latency": -1,
+    "role": "LEAF",
+    "version": "1.14.0",
+    "paths": [
+      {
+        "active": true,
+        "address": "198.51.100.30/9993",
+        "expired": true,
+        "preferred": false
+      }
+    ]
+  }
+]

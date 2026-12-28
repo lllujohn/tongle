@@ -1,0 +1,1 @@
+{"profiles":{"InterfaceAlias":"WLAN","InterfaceIndex":12,"NetworkCategory":"Public"},"fw_profiles":{"Name":"Public","Enabled":"True","DefaultInboundAction":"Block"},"allow_rules":{"DisplayName":"Sunshine TCP","Name":"sunshine-tcp","Profile":"Public","Protocol":"TCP","LocalPort":"47984-48010","InterfaceAlias":"Any"}}

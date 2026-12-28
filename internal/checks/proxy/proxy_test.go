@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -244,7 +245,12 @@ func TestRunEasyTierHijackedByClashTUN(t *testing.T) {
 		},
 	}
 	env := &engine.Env{Platform: fake, Exec: sysexec.NewFake()}
-	got := ids(New(Config{}).Run(context.Background(), env))
+	c := &Check{
+		lookupIP4: func(context.Context, string) ([]netip.Addr, error) {
+			return nil, errors.New("offline")
+		},
+	}
+	got := ids(c.Run(context.Background(), env))
 
 	hijack, ok := got["proxy.mesh_route_hijacked"]
 	if !ok || hijack.Severity != finding.Fail {
@@ -342,5 +348,97 @@ func TestRunTailscaleAndEasyTierNoProxy(t *testing.T) {
 	}
 	if _, exists := got["proxy.mesh_route_hijacked"]; exists {
 		t.Fatalf("没有代理 TUN 时不应报组网劫持：%v", got)
+	}
+}
+
+func TestFakeIPActiveProbeAndNoDoubleEmit(t *testing.T) {
+	ifaces := []platform.Interface{
+		{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
+		{Name: "utun1024", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{pfx("198.18.0.1/16")}},
+	}
+	var queried []string
+	c := &Check{
+		lookupIP4: func(_ context.Context, host string) ([]netip.Addr, error) {
+			queried = append(queried, host)
+			if host == fakeIPProbeHost {
+				return []netip.Addr{addr("198.18.0.88")}, nil
+			}
+			return nil, nil
+		},
+	}
+	env := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: ifaces,
+			RoutesTo: map[netip.Addr]platform.Route{
+				netx.MagicDNS: {Dst: pfx("100.64.0.0/10"), Iface: "utun1024"},
+			},
+		},
+		Exec: sysexec.NewFake(),
+	}
+	got := ids(c.Run(context.Background(), env))
+	if len(queried) != 1 || queried[0] != fakeIPProbeHost {
+		t.Fatalf("无 MagicDNS 且存在代理 TUN 时应主动探测 %s，实际查询：%v", fakeIPProbeHost, queried)
+	}
+	hijack, ok := got["proxy.dns_fakeip_hijack"]
+	if !ok || hijack.Severity != finding.Warn {
+		t.Fatalf("主动探针返回 fake-ip 时应报 proxy.dns_fakeip_hijack(Warn)：%v", got)
+	}
+	fixText := strings.Join(hijack.Fix, "\n")
+	for _, want := range []string{"+.ts.net", "+.home.arpa", "+.lan", "+.local", "stun.*", "PROCESS-NAME"} {
+		if !strings.Contains(fixText, want) {
+			t.Errorf("fake-ip 修复建议缺少 %q：\n%s", want, fixText)
+		}
+	}
+
+	// Windows 规则片段应使用 .exe 进程名
+	gotWin := ids(Analyze(Facts{
+		OS:               "windows",
+		Ifaces:           ifaces,
+		ProxyTUNs:        detectProxyTUNs(ifaces, nil),
+		FakeIPProbeAddrs: []netip.Addr{addr("198.18.0.99")},
+	}))
+	winFix := strings.Join(gotWin["proxy.dns_fakeip_hijack"].Fix, "\n")
+	for _, want := range []string{"tailscaled.exe", "easytier-core.exe", "zerotier-one_x64.exe", "sunshine.exe"} {
+		if !strings.Contains(winFix, want) {
+			t.Errorf("Windows 修复建议缺少 %q：\n%s", want, winFix)
+		}
+	}
+
+	// 若 proxy.magicdns_fakeip 已触发，则不应重复触发 proxy.dns_fakeip_hijack
+	gotBoth := ids(Analyze(Facts{
+		OS:               "windows",
+		Ifaces:           ifaces,
+		ProxyTUNs:        detectProxyTUNs(ifaces, nil),
+		HasTailscale:     true,
+		MagicDNSName:     "pc.tail1234.ts.net",
+		MagicDNSAddrs:    []netip.Addr{addr("198.18.0.55")},
+		FakeIPProbeAddrs: []netip.Addr{addr("198.18.0.99")},
+	}))
+	if _, ok := gotBoth["proxy.magicdns_fakeip"]; !ok {
+		t.Fatalf("应触发 proxy.magicdns_fakeip：%v", gotBoth)
+	}
+	if _, dup := gotBoth["proxy.dns_fakeip_hijack"]; dup {
+		t.Fatalf("已触发 proxy.magicdns_fakeip 时不应重复触发 proxy.dns_fakeip_hijack：%v", gotBoth)
+	}
+
+	// 无代理 TUN 时不应主动探测 fakeIPProbeHost
+	queried = nil
+	cNoTUN := &Check{
+		lookupIP4: func(_ context.Context, host string) ([]netip.Addr, error) {
+			queried = append(queried, host)
+			return []netip.Addr{addr("198.18.0.88")}, nil
+		},
+	}
+	envNoTUN := &engine.Env{
+		Platform: &platform.Fake{
+			Ifaces: []platform.Interface{
+				{Name: "en0", Up: true, Kind: platform.KindWiFi, Addrs: []netip.Prefix{pfx("10.20.3.4/22")}},
+			},
+		},
+		Exec: sysexec.NewFake(),
+	}
+	_ = cNoTUN.Run(context.Background(), envNoTUN)
+	if len(queried) != 0 {
+		t.Fatalf("无代理 TUN 时不应发起 fake-ip 主动探针，实际查询：%v", queried)
 	}
 }

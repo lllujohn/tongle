@@ -16,6 +16,8 @@ import (
 	"github.com/inconshreveable/mousetrap"
 	"github.com/spf13/cobra"
 
+	"github.com/lllujohn/tongle/internal/checks/firewall"
+	"github.com/lllujohn/tongle/internal/checks/mesh"
 	"github.com/lllujohn/tongle/internal/checks/nat"
 	"github.com/lllujohn/tongle/internal/checks/netinfo"
 	"github.com/lllujohn/tongle/internal/checks/peer"
@@ -55,6 +57,8 @@ type runtimeDeps struct {
 	peerCheck      func(cfg peer.Config) engine.Check
 	proxyCheck     func(cfg proxy.Config) engine.Check
 	tsCheck        func(cfg tailscale.Config) engine.Check
+	firewallCheck  func() engine.Check
+	meshCheck      func() engine.Check
 	streamCheck    func() engine.Check
 	redactBytes    func(b []byte, extraHosts []string) []byte
 }
@@ -77,16 +81,20 @@ func defaultDeps() runtimeDeps {
 		diagnoseChecks: func(stunServers []string) []engine.Check {
 			return []engine.Check{
 				netinfo.New(),
-				nat.New(nat.Config{Servers: stunServers}),
+				firewall.New(),
 				proxy.New(proxy.Config{}),
+				nat.New(nat.Config{Servers: stunServers}),
 				tailscale.New(tailscale.Config{}),
+				mesh.New(),
 				stream.New(),
 			}
 		},
-		peerCheck:   func(cfg peer.Config) engine.Check { return peer.New(cfg) },
-		proxyCheck:  func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
-		tsCheck:     func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
-		streamCheck: func() engine.Check { return stream.New() },
+		peerCheck:     func(cfg peer.Config) engine.Check { return peer.New(cfg) },
+		proxyCheck:    func(cfg proxy.Config) engine.Check { return proxy.New(cfg) },
+		tsCheck:       func(cfg tailscale.Config) engine.Check { return tailscale.New(cfg) },
+		firewallCheck: func() engine.Check { return firewall.New() },
+		meshCheck:     func() engine.Check { return mesh.New() },
+		streamCheck:   func() engine.Check { return stream.New() },
 		redactBytes: func(b []byte, extraHosts []string) []byte {
 			return redactor.WithTrustedHostnames(extraHosts...).Bytes(b)
 		},
@@ -168,10 +176,16 @@ func newRootCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Command {
 
 	root.AddCommand(
 		newDiagnoseCmd(g, exit, deps),
+		newFirewallCmd(g, exit, deps),
 		newPeerCmd(g, exit, deps),
 		newProxyCheckCmd(g, exit, deps),
 		newTailscaleCmd(g, exit, deps),
+		newMeshCmd(g, exit, deps),
 		newStreamCmd(g, exit, deps),
+		newListenCmd(g, exit, deps),
+		newBenchCmd(g, exit, deps),
+		newFixCmd(g, exit, deps),
+		newDiffCmd(g, exit, deps),
 		newUICmd(g, exit, deps),
 		newVersionCmd(),
 	)
@@ -250,7 +264,7 @@ func collectReportHostnames(rep engine.Report) []string {
 		for _, f := range s.Findings {
 			for _, ev := range f.Evidence {
 				switch ev.Key {
-				case "peer", "self_name", "self_host", "idle_peer", "offline_peer":
+				case "peer", "mesh_peer", "self_name", "self_host", "idle_peer", "offline_peer":
 					if ev.Value != "" {
 						hosts = append(hosts, ev.Value)
 					}

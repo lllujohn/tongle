@@ -90,6 +90,7 @@
 | `proxy.mesh_route_ok` | OK | 组网子网目标的 `RouteTo` 出口是对应的组网虚拟网卡 | 组网流量没有进入代理 TUN，分流正常 | 已实现 |
 | `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
+| `proxy.dns_fakeip_hijack` | Warn | 未触发 `proxy.magicdns_fakeip` 且存在代理 TUN 时，主动探测 `tongle-fakeip-probe.ts.net` 返回 `198.18.0.0/15` 地址 | 在 `fake-ip-filter` 中加入 `+.ts.net`、`+.home.arpa`、`+.lan`、`+.local`、`stun.*`，并将组网 / 串流进程加入 `PROCESS-NAME,...,DIRECT`（Windows 用 `.exe` 进程名） | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |
 
@@ -133,3 +134,46 @@ rules:
 | `tailscale.peer_relay_lan` | Warn | 走中继，但对方的某个 `Addrs` 和本机在同一内网网段 | 明明在同一个局域网却走中继 ⇒ 高度怀疑 AP 隔离，建议 `tongle peer <对方内网IP>` | 已实现 |
 | `tailscale.peer_idle` | Info | 空闲 | 加 `--ping` 获取真实状态 | 已实现 |
 | `tailscale.peer_offline` | Info | 离线 | 汇总成一条，列出名字 | 已实现 |
+
+## firewall — 本机防火墙与入站策略
+
+**流程**：只读探测本机 `3389 / 47984 / 47989 / 47990 / 48010 / 5900` 回环端口，并按平台只读采集防火墙配置（Windows `Get-NetConnectionProfile` + `Get-NetFirewallProfile` + `Get-NetFirewallRule`，macOS `socketfilterfw`，Linux `systemctl` / `ufw` / `firewalld`）。
+
+| ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
+|---|---|---|---|---|
+| `firewall.mesh_public_profile` | **Fail** / Warn | Windows 组网虚拟网卡处于 `Public` 且公用防火墙开启并默认阻止入站（有宿主端口监听为 **Fail**，无宿主端口为 Warn） | 先运行 `tongle fix preview` 预览；或在管理员 PowerShell 中仅把组网网卡设为 `Private`（切勿把校园 Wi-Fi 改为专用） | 已实现 |
+| `firewall.host_exposed_public` | Warn | Windows 开启远控/串流宿主端口且无组网保护，物理网卡防火墙关闭、默认允许入站或存在未限定组网网卡的宽泛放行规则 | 接入组网并只绑定组网虚拟网卡；运行 `tongle fix preview` 查看收敛建议 | 已实现 |
+| `firewall.macos_stealth_notice` | Warn / Info | macOS 开启远控/串流宿主端口：开启「阻止所有传入连接」为 **Warn**；仅开启隐身模式为 Info | 关闭「阻止所有传入连接」并放行对应程序；隐身模式仅影响 Ping 等探测 | 已实现 |
+| `firewall.linux_active_notice` | Warn / Info | Linux 开启远控/串流宿主端口且 `ufw` / `firewalld` / `nftables` 启用：已看到对应组网网卡放行规则为 Info，否则为 **Warn** | 仅对组网网卡放行（如 `sudo ufw allow in on <组网网卡>` 或 `firewall-cmd --zone=trusted --add-interface=<组网网卡>`） | 已实现 |
+| `firewall.inspect_limited` | Info | 缺少管理员权限、防火墙命令行工具或当前平台暂不支持完整读取 | 只读受限提示，不影响端口探测；按需手动核对系统防火墙设置 | 已实现 |
+| `firewall.inbound_ok` | OK | 完整读取防火墙策略且无告警 / 故障 | 防火墙策略与组网网卡无明显入站冲突 | 已实现 |
+
+## mesh — 异地组网（EasyTier / ZeroTier / WireGuard）
+
+**数据**：通过 `internal/meshapi`（底层 `sysexec.Runner`）只读调用 `easytier-cli` / `zerotier-cli`，并结合网卡列表识别 EasyTier / ZeroTier / WireGuard。
+
+| ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
+|---|---|---|---|---|
+| `mesh.not_detected` | Skip | 未检测到已启用的 EasyTier / ZeroTier / WireGuard 网卡，或未能读到有效状态 | 仅使用 Tailscale 或未启用其他组网工具时可忽略 | 已实现 |
+| `mesh.easytier_self` | Info | 从 `easytier-cli` 读取到本机节点信息 | 显示本机节点名、虚拟 IPv4、版本与 NAT 类型 | 已实现 |
+| `mesh.easytier_direct` | OK | EasyTier 对端节点已建立点对点直连 | 显示协议与往返延迟 | 已实现 |
+| `mesh.easytier_relay` | Warn | EasyTier 对端节点当前走中继 | 检查 NAT 与代理 TUN、双端放行 UDP/TCP 11010，或尝试 IPv6 / 有线网络 | 已实现 |
+| `mesh.zerotier_self` | Info | 从 `zerotier-cli` 读取到本机节点信息 | 显示本机节点 ID 与版本 | 已实现 |
+| `mesh.zerotier_network_unauth` | Warn | ZeroTier 网络状态为 `ACCESS_DENIED` 或 `REQUESTING_CONFIGURATION` | 在控制器勾选授权（Auth），并确认代理未拦截 UDP 9993 | 已实现 |
+| `mesh.zerotier_direct` | OK | ZeroTier `LEAF` 节点存在活跃直连路径 | 显示活跃路径与延迟 | 已实现 |
+| `mesh.zerotier_relay` | Warn | ZeroTier `LEAF` 节点无活跃直连路径（走中继） | 放行 UDP 9993、在代理中排除 ZeroTier 网段，并排查 NAT / IPv6 | 已实现 |
+| `mesh.nic_active` | Info | 检测到已启用的 EasyTier / ZeroTier / WireGuard 虚拟网卡，但缺少 CLI 或读取详情失败 | 显示网卡名与虚拟地址；WireGuard 仅识别网卡，不读取私钥 | 已实现 |
+
+## probe — 双端串流链路实测（`tongle listen` / `tongle bench`）
+
+**流程**：临时带 HMAC-SHA256 认证、防放大、默认 90 秒自动退出的 UDP 回声探针（`internal/probe`），依次执行认证握手、DF 路径 MTU 二分探测与 60fps 突发压测。
+
+| ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
+|---|---|---|---|---|
+| `probe.udp_unreachable` | Fail | 连续 3 次握手均未收到对端探针回应（或执行探针出错） | 核对配对码 `<IP>:<端口>#<口令>`、确认对端仍在监听并排查组网与防火墙 | 已实现 |
+| `probe.mtu_ok` | OK | 推算路径 MTU ≥ 1380 B | 大包未被吞掉，给出 Sunshine 参考 Packet Size | 已实现 |
+| `probe.mtu_blackhole` | Warn / Fail | 推算路径 MTU 1200–1379 B 为 **Warn**；< 1200 B 为 **Fail** | 调低 Sunshine Packet Size 并排查多层隧道 / PPPoE MTU 黑洞 | 已实现 |
+| `probe.jitter_severe` | Fail | 丢包率 ≥ 5.0%、抖动 ≥ 20.0 ms 或 P95 延迟 ≥ 120.0 ms | 检查中继绕行与代理 TUN 劫持，改用有线 / 5 GHz 或暂降码率 | 已实现 |
+| `probe.jitter_moderate` | Warn | 未达严重阈值，但丢包率 ≥ 1.0%、抖动 ≥ 8.0 ms 或 P95 延迟 ≥ 50.0 ms | 适当下调 Moonlight 码率、开启缓冲或切换有线 / 5 GHz | 已实现 |
+| `probe.jitter_excellent` | OK | 丢包、抖动和 P95 延迟均低于轻度阈值 | 满足低延迟串流和远程桌面要求 | 已实现 |
+| `probe.stream_prescription` | OK / Info | 双端可达时输出综合串流处方（MTU ≥ 1380 B 且无抖动/丢包告警为 **OK**，否则为 Info） | 给出推荐分辨率 / 帧率 / 码率、Sunshine Packet Size 与 RDP Shortpath 建议 | 已实现 |

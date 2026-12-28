@@ -16,6 +16,11 @@ import (
 
 var (
 	reMAC = regexp.MustCompile(`(?i)\b[0-9a-f]{1,2}([:-])[0-9a-f]{1,2}(?:[:-][0-9a-f]{1,2}){4}\b`)
+	// 配对码口令（:port#<token>），如 100.101.2.3:48921#a1b2c3d4e5f6
+	rePairingToken = regexp.MustCompile(`(:\d{1,5}#)([0-9A-Za-z]{8,64})\b`)
+	// ZeroTier 16 位十六进制网络 ID（仅在明确标注 nwid / network_id 上下文时脱敏，避免误伤其他十六进制串）
+	reZTNetIDField = regexp.MustCompile(`(?i)("(?:key)"\s*:\s*"nwid"\s*,\s*"value"\s*:\s*")([0-9a-f]{16})(")`)
+	reZTNetIDLabel = regexp.MustCompile(`(?i)(\b(?:nwid|network_id)\s*[:=]\s*["']?|ZeroTier\s*(?:网络|network)\s*[:=]?\s*)([0-9a-f]{16})\b`)
 	// IPv4 含可选 CIDR 前缀，避免误拆配置片段里的 100.64.0.0/10。
 	reIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b`)
 	// IPv6 候选：至少含两个冒号的十六进制串（含 ::x 已脱敏形式、%zone 与 /prefixlen），再交给 netip 校验。
@@ -242,6 +247,9 @@ func isPureASCIILetters(s string) bool {
 
 // String 返回脱敏后的文本。
 func (r *Redactor) String(s string) string {
+	s = rePairingToken.ReplaceAllString(s, "${1}<口令>")
+	s = reZTNetIDField.ReplaceAllString(s, "${1}<网络ID>${3}")
+	s = reZTNetIDLabel.ReplaceAllString(s, "${1}<网络ID>")
 	s = reMagicDNS2.ReplaceAllString(s, "<设备>.<tailnet>.ts.net$1")
 	s = reMagicDNS1.ReplaceAllString(s, "<tailnet>.ts.net$1")
 	s = redactPaths(s)

@@ -1,0 +1,11 @@
+{
+  "peer_id": 111111111,
+  "hostname": "laptop-self",
+  "ipv4_addr": "10.144.144.1/24",
+  "version": "2.2.0",
+  "stun_info": {
+    "udp_nat_type": "PortRestricted"
+  },
+  "listeners": ["udp://0.0.0.0:11010"],
+  "proxy_cidrs": []
+}

@@ -32,6 +32,54 @@ export interface Summary {
   skip: number
 }
 
+export interface ProbeCandidate {
+  display_code: string
+  copy_code: string
+  ip_display: string
+  port: number
+  iface: string
+  label: string
+  scope: 'mesh' | 'lan' | 'loopback'
+}
+
+export interface ProbeListenResponse {
+  active: boolean
+  expires_at?: string
+  remaining_sec: number
+  packets_served: number
+  runs_completed: number
+  df_enforced: boolean
+  candidates: ProbeCandidate[]
+}
+
+export interface FixCommand {
+  program: string
+  args: string[]
+  display: string
+}
+
+export interface FixPlan {
+  id: string
+  title: string
+  summary: string
+  os: string
+  needed: boolean
+  requires_admin: boolean
+  manual_only: boolean
+  before: Record<string, string>
+  after: Record<string, string>
+  apply_cmds: FixCommand[]
+  rollback_cmds: FixCommand[]
+  cli_apply: string
+  cli_restore: string
+}
+
+export interface FixPreviewResponse {
+  os: string
+  read_only: true
+  plans: FixPlan[]
+}
+
 export interface Report {
   schema_version?: number
   tool?: string
@@ -94,10 +142,13 @@ export const OS_LABELS: Record<string, string> = {
 export const CHECK_META: Record<string, { order: number; tag: string; layerIdx: number; enTitle: string }> = {
   netinfo: { order: 1, tag: 'L1', layerIdx: 0, enTitle: 'Network & Uplink' },
   peer: { order: 2, tag: 'L2', layerIdx: 1, enTitle: 'LAN Client Isolation' },
-  proxy: { order: 3, tag: 'L3', layerIdx: 2, enTitle: 'Proxy & Split Routing' },
-  nat: { order: 4, tag: 'L4', layerIdx: 3, enTitle: 'NAT & UDP Traversal' },
-  tailscale: { order: 5, tag: 'L5', layerIdx: 4, enTitle: 'Tailscale Mesh' },
-  stream: { order: 6, tag: 'S1', layerIdx: 4, enTitle: 'Streaming & Remote Host' },
+  firewall: { order: 3, tag: 'F1', layerIdx: 1, enTitle: 'Host Firewall & Inbound' },
+  proxy: { order: 4, tag: 'L3', layerIdx: 2, enTitle: 'Proxy & Split Routing' },
+  nat: { order: 5, tag: 'L4', layerIdx: 3, enTitle: 'NAT & UDP Traversal' },
+  tailscale: { order: 6, tag: 'L5', layerIdx: 4, enTitle: 'Tailscale Mesh' },
+  mesh: { order: 7, tag: 'M1', layerIdx: 4, enTitle: 'Multi-Mesh Peers' },
+  stream: { order: 8, tag: 'S1', layerIdx: 4, enTitle: 'Streaming & Remote Host' },
+  probe: { order: 9, tag: 'P1', layerIdx: 4, enTitle: 'Dual-End Streaming Probe' },
 }
 
 export const I18N = {
@@ -188,9 +239,119 @@ export const I18N = {
     samplingState: '并发探测',
     samplingName: '正在只读扫描本机五层协议与串流宿主…',
     marks: { ok: '通路正常', info: '状态信息', warn: '需留意', fail: '链路阻塞', skip: '已跳过' } as Record<Severity, string>,
-    jumps: { netinfo: '出口', peer: '对端', proxy: '代理', nat: 'NAT', tailscale: '组网', stream: '串流' } as Record<string, string>,
+    jumps: {
+      netinfo: '出口',
+      peer: '对端',
+      firewall: '防火墙',
+      proxy: '代理',
+      nat: 'NAT',
+      tailscale: '组网',
+      mesh: '多网',
+      stream: '串流',
+      probe: '对测',
+    } as Record<string, string>,
     cfgClash: 'Clash / Mihomo 排除配置',
     cfgSingbox: 'sing-box 排除配置',
+    probeLabTitle: '双端串流实测舱',
+    probeLabDesc: '在被控端开启 90 秒 UDP 听筒，或在主控端发起 MTU、抖动与 60fps 帧延迟脉冲实测。',
+    probeLabReadOnlyDesc: '离线报告内嵌的双端串流实测数据与 60fps 帧延迟示波图。',
+    probeLabTabBench: '双端对测',
+    probeLabTabListen: '90s 听筒',
+    probeAllowLan: '允许局域网',
+    probeStartListen: '开启听筒',
+    probeStopListen: '停止听筒',
+    probeListenStarting: '正在启动听筒…',
+    probeListenError: '听筒请求失败',
+    probeRemaining: '剩余',
+    probeDfOk: 'DF OK',
+    probeDfBestEffort: 'DF Best-Effort',
+    probePackets: '已应答包',
+    probeRuns: '完成轮次',
+    probeCopyCode: '复制配对码',
+    probeCopiedCode: '已复制配对码（真实可拨号）',
+    probeNoCandidates: '暂无可用的配对地址，可勾选「允许局域网」或先启用组网接口。',
+    probeWaiting: '正在等待对端连入… 将配对码贴入另一台设备的「双端对测」。',
+    probeInactive: '听筒当前未开启。点击「开启听筒」临时监听 90 秒，只应答带一次性口令的探测包。',
+    probeScopeMesh: '组网',
+    probeScopeLan: '局域网',
+    probeScopeLoopback: '回环',
+    probePairingPh: '配对码，如 100.64.0.12:48099#abcd1234',
+    probePairingReq: '请先填入被控端显示的配对码（ip:port#token）。',
+    probeBitrateAria: '对测目标码率',
+    probeStartBench: '开始实测',
+    probeBenching: '实测中…',
+    probeBenchDone: '双端串流实测完成',
+    probeKpiMtu: 'Path MTU · Sunshine 包',
+    probeKpiRtt: 'P50 / P99 延迟 · 抖动',
+    probeKpiRec: '推荐码率 · 规格',
+    probePacketSize: 'Sunshine 包',
+    probeJitter: '抖动',
+    probeLoss: '丢包',
+    probeReorder: '乱序',
+    probeAchieved: '实测吞吐',
+    probeOscTitle: '60fps 帧延迟脉冲示波器',
+    probeOscEmpty: '当前探测未采集到帧延迟序列。',
+    probeOscFrame: '帧',
+    probeOscP99: 'P99',
+    probeOscSamples: (n: number) => `${n} 帧采样`,
+    probeOscUnreachable: '对端 UDP 探测无应答，未能完成 MTU 与帧延迟示波采集。请确认听筒未过期且防火墙已放行 UDP 端口。',
+    hardTitle: '只读加固预览',
+    hardDesc: '展开查看针对当前系统的防火墙与代理排除命令预览。',
+    hardOpen: '展开预览',
+    hardClose: '收起',
+    hardShield: 'Web 界面永久只读预览，系统改动需在终端显式确认',
+    hardLoading: '正在生成只读加固方案…',
+    hardError: '无法读取加固预览',
+    hardRetry: '重试',
+    hardEmpty: '当前环境未发现需要预览的加固项。',
+    hardNeeded: '建议处理',
+    hardManual: '需手动',
+    hardReady: '已就绪',
+    hardAdminNote: '需管理员',
+    hardKeyCol: '配置项',
+    hardBefore: '改前',
+    hardAfter: '改后',
+    hardCopyApply: '复制执行命令',
+    hardCopyRestore: '复制回滚命令',
+    hardRawCmds: '原始命令列表',
+    hardCopyCmd: '复制',
+    hardCopiedCmd: '已复制命令',
+    hardNoDiff: '无状态差异字段',
+    diffPin: '锁定基线',
+    diffUnpin: '清除基线',
+    diffImport: '导入 JSON',
+    diffViewImport: '查看导入',
+    diffViewCurrent: '返回当前',
+    diffExitImport: '退出导入',
+    diffViewingImport: '正在查看导入快照',
+    diffPinnedLabel: '已锁定基线',
+    diffImportedLabel: '对比导入',
+    diffExpand: '展开对比',
+    diffCollapse: '收起对比',
+    diffResolved: '已修复',
+    diffRegressed: '恶化',
+    diffImproved: '提升',
+    diffMetricChanged: '指标变化',
+    diffUnchanged: '无变化',
+    diffDeltaLabel: '改前 → 改后',
+    diffVerdictImproved: '链路有改善',
+    diffVerdictRegressed: '出现新风险',
+    diffVerdictMixed: '喜忧参半',
+    diffVerdictUnchanged: '状态未变',
+    diffBadgeResolved: '已修复',
+    diffBadgeRegressed: '新提醒',
+    diffBadgeImproved: '新通路',
+    diffBadgeMetric: '指标变化',
+    diffImportErrSchema: 'JSON 格式不匹配：缺少 sections 数组。',
+    diffImportErrSection: 'JSON 章节结构异常，无法导入。',
+    diffImportErrJson: '无法解析 JSON 文件。',
+    diffImportedToast: '已导入快照用于对比',
+    diffPinnedToast: '已将当前结果锁定为对比基线',
+    diffClearedToast: '已清除对比基线',
+    diffDropHint: '拖入报告 .json 文件也可对比',
+    diffEmptyList: '前后快照之间没有发现显著差异。',
+    diffBefore: '改前',
+    diffAfter: '改后',
   },
   en: {
     htmlLang: 'en',
@@ -279,9 +440,119 @@ export const I18N = {
     samplingState: 'Probing',
     samplingName: 'Scanning all network layers and streaming hosts read-only…',
     marks: { ok: 'Clear', info: 'Info', warn: 'Notice', fail: 'Blocked', skip: 'Skipped' } as Record<Severity, string>,
-    jumps: { netinfo: 'Uplink', peer: 'Peer', proxy: 'Proxy', nat: 'NAT', tailscale: 'Mesh', stream: 'Stream' } as Record<string, string>,
+    jumps: {
+      netinfo: 'Uplink',
+      peer: 'Peer',
+      firewall: 'Firewall',
+      proxy: 'Proxy',
+      nat: 'NAT',
+      tailscale: 'Mesh',
+      mesh: 'Multi-Mesh',
+      stream: 'Stream',
+      probe: 'Probe',
+    } as Record<string, string>,
     cfgClash: 'Clash / Mihomo Exclusion',
     cfgSingbox: 'sing-box Exclusion',
+    probeLabTitle: 'Dual-End Stream Lab',
+    probeLabDesc: 'Start a 90-second UDP echo listener on the host, or benchmark path MTU, jitter, and 60fps frame RTT from the client.',
+    probeLabReadOnlyDesc: 'Embedded dual-end probe metrics and 60fps frame-latency oscilloscope from this report.',
+    probeLabTabBench: 'Peer Bench',
+    probeLabTabListen: 'Host Echo',
+    probeAllowLan: 'Allow LAN',
+    probeStartListen: 'Start Echo',
+    probeStopListen: 'Stop Echo',
+    probeListenStarting: 'Starting echo listener…',
+    probeListenError: 'Echo listener error',
+    probeRemaining: 'Left',
+    probeDfOk: 'DF OK',
+    probeDfBestEffort: 'DF Best-Effort',
+    probePackets: 'Packets',
+    probeRuns: 'Runs',
+    probeCopyCode: 'Copy Code',
+    probeCopiedCode: 'Dialable pairing code copied',
+    probeNoCandidates: 'No candidate pairing addresses yet. Enable Allow LAN or connect a mesh interface.',
+    probeWaiting: 'Waiting for peer probe… Paste a pairing code into Peer Bench on the other device.',
+    probeInactive: 'Echo listener is idle. Start a 90-second listener to answer probes authenticated by a one-time token.',
+    probeScopeMesh: 'MESH',
+    probeScopeLan: 'LAN',
+    probeScopeLoopback: 'LOOP',
+    probePairingPh: 'Pairing code, e.g. 100.64.0.12:48099#abcd1234',
+    probePairingReq: 'Enter the host pairing code (ip:port#token) first.',
+    probeBitrateAria: 'Target benchmark bitrate',
+    probeStartBench: 'Run Bench',
+    probeBenching: 'Probing…',
+    probeBenchDone: 'Dual-end streaming benchmark complete',
+    probeKpiMtu: 'Path MTU · Sunshine Packet',
+    probeKpiRtt: 'P50 / P99 RTT · Jitter',
+    probeKpiRec: 'Recommended Bitrate · Spec',
+    probePacketSize: 'Sunshine pkt',
+    probeJitter: 'Jitter',
+    probeLoss: 'Loss',
+    probeReorder: 'Reorder',
+    probeAchieved: 'Measured',
+    probeOscTitle: '60fps Frame-Latency Pulse Oscilloscope',
+    probeOscEmpty: 'No per-frame RTT sequence was recorded in this probe.',
+    probeOscFrame: 'Frame',
+    probeOscP99: 'P99',
+    probeOscSamples: (n: number) => `${n} frame samples`,
+    probeOscUnreachable: 'No UDP reply from the target echo listener. Confirm the 90s listener is active and the UDP port is allowed by the host firewall.',
+    hardTitle: 'Read-Only Hardening Preview',
+    hardDesc: 'Expand to inspect OS firewall and proxy-exclusion CLI commands without mutating this machine.',
+    hardOpen: 'Preview',
+    hardClose: 'Collapse',
+    hardShield: 'Web UI is permanently read-only — apply system changes explicitly in your terminal.',
+    hardLoading: 'Building read-only hardening preview…',
+    hardError: 'Failed to load hardening preview',
+    hardRetry: 'Retry',
+    hardEmpty: 'No hardening plans are available for this environment.',
+    hardNeeded: 'Needed',
+    hardManual: 'Manual',
+    hardReady: 'Ready',
+    hardAdminNote: 'Admin',
+    hardKeyCol: 'Setting',
+    hardBefore: 'Before',
+    hardAfter: 'After',
+    hardCopyApply: 'Copy Apply CLI',
+    hardCopyRestore: 'Copy Restore CLI',
+    hardRawCmds: 'Raw Commands',
+    hardCopyCmd: 'Copy',
+    hardCopiedCmd: 'Command copied',
+    hardNoDiff: 'No key-value state delta',
+    diffPin: 'Pin Baseline',
+    diffUnpin: 'Clear Baseline',
+    diffImport: 'Import JSON',
+    diffViewImport: 'View Import',
+    diffViewCurrent: 'View Current',
+    diffExitImport: 'Exit Import',
+    diffViewingImport: 'Viewing imported snapshot',
+    diffPinnedLabel: 'Baseline pinned',
+    diffImportedLabel: 'Comparing import',
+    diffExpand: 'Show Diff',
+    diffCollapse: 'Hide Diff',
+    diffResolved: 'resolved',
+    diffRegressed: 'regressed',
+    diffImproved: 'improved',
+    diffMetricChanged: 'metrics changed',
+    diffUnchanged: 'unchanged',
+    diffDeltaLabel: 'Before → After',
+    diffVerdictImproved: 'Improved',
+    diffVerdictRegressed: 'Regressed',
+    diffVerdictMixed: 'Mixed',
+    diffVerdictUnchanged: 'Unchanged',
+    diffBadgeResolved: 'Resolved',
+    diffBadgeRegressed: 'New Notice',
+    diffBadgeImproved: 'Improved',
+    diffBadgeMetric: 'Metric Δ',
+    diffImportErrSchema: 'Invalid JSON schema: missing sections array.',
+    diffImportErrSection: 'Invalid section structure in JSON report.',
+    diffImportErrJson: 'Could not parse JSON file.',
+    diffImportedToast: 'Snapshot imported for comparison',
+    diffPinnedToast: 'Current report pinned as baseline',
+    diffClearedToast: 'Baseline cleared',
+    diffDropHint: 'Drop a .json report here to compare',
+    diffEmptyList: 'No notable differences between these snapshots.',
+    diffBefore: 'Before',
+    diffAfter: 'After',
   },
 }
 
@@ -318,11 +589,19 @@ export function cleanRedactedTokensEn(str: string | undefined): string {
   return String(str || '')
     .replace(/<公网IPv6>/g, '<Public IPv6>')
     .replace(/<公网IPv4>/g, '<Public IPv4>')
+    .replace(/<内网IP>/g, '<Private IP>')
+    .replace(/<组网IP>/g, '<Mesh IP>')
     .replace(/<主机名>/g, '<hostname>')
     .replace(/<私网IP>/g, '<private IP>')
+    .replace(/<配对码>/g, '<pairing code>')
     .replace(/（/g, ' (')
     .replace(/）/g, ')')
+    .replace(/「/g, '"')
+    .replace(/」/g, '"')
     .replace(/：/g, ': ')
+    .replace(/，/g, ', ')
+    .replace(/；/g, '; ')
+    .replace(/、/g, ', ')
     .replace(/。/g, '.')
 }
 
@@ -698,6 +977,224 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
         detail: 'If this computer only connects to other hosts, this state is normal. To use it as a controlled host, start Sunshine or enable Remote Desktop and re-run tongle.',
         fix: [],
       }
+    case 'firewall.mesh_public_profile': {
+      const iface = ev('iface') || ev('mesh_iface') || 'mesh interface'
+      return {
+        title: `Mesh interface (${iface}) is classified as a Public firewall profile`,
+        detail: 'Windows Firewall applies strict inbound blocking on Public profiles, which frequently drops Sunshine, Moonlight, RDP, or peer probes even when mesh routing works.',
+        fix: [
+          'Open the Read-Only Hardening Preview below (or run `tongle fix --dry-run`) to copy the PowerShell command that sets the mesh interface profile to Private.',
+        ],
+      }
+    }
+    case 'firewall.host_exposed_public': {
+      const ports = ev('ports') || ev('host_ports') || 'remote-control ports'
+      return {
+        title: `Remote-control host ports (${ports}) appear exposed on a public or non-mesh firewall scope`,
+        detail: 'Inbound rules allow access beyond loopback or mesh interfaces, increasing exposure on shared Wi-Fi or campus networks.',
+        fix: [
+          'Scope inbound firewall rules for Sunshine / RDP exclusively to your mesh virtual interface or Private network profile.',
+        ],
+      }
+    }
+    case 'firewall.macos_stealth_notice':
+      return {
+        title: 'macOS firewall stealth mode is enabled',
+        detail: 'Stealth mode suppresses ICMP ping and unsolicited probes. Direct TCP/UDP streaming sessions may still work once allowed, but diagnostics can appear filtered.',
+        fix: [
+          'Keep Stealth Mode off temporarily while troubleshooting peer reachability, or allow Sunshine / Echo probes in System Settings → Network → Firewall.',
+        ],
+      }
+    case 'firewall.linux_active_notice': {
+      const fw = ev('firewall') || ev('backend') || 'host firewall'
+      return {
+        title: `Linux firewall (${fw}) is active — verify mesh inbound rules`,
+        detail: 'Inbound UDP/TCP traffic for Sunshine or peer echo probes must be permitted on the mesh virtual interface.',
+        fix: [
+          'Check the Read-Only Hardening Preview below (or run `tongle fix --dry-run`) for copyable ufw / firewalld rules scoped to the mesh interface.',
+        ],
+      }
+    }
+    case 'firewall.inbound_ok': {
+      const fw = ev('firewall') || ev('profile') || ''
+      return {
+        title: `Host firewall inbound policy looks clear for mesh streaming${fw ? ` (${fw})` : ''}`,
+        detail: 'No Public-profile mesh blockage or overly broad inbound exposure was detected.',
+        fix: [],
+      }
+    }
+    case 'firewall.inspect_limited':
+      return {
+        title: 'Host firewall inspection requires elevated permissions or is unavailable',
+        detail: 'Tongle remained strictly read-only and could not inspect all firewall rules. Re-run with appropriate privileges or inspect rules manually if connections time out.',
+        fix: [],
+      }
+    case 'mesh.not_detected':
+      return {
+        title: 'No EasyTier or ZeroTier peer mesh detected',
+        detail: 'Only standard OS interfaces (or Tailscale) were found. Skip this chapter if you do not use EasyTier or ZeroTier.',
+        fix: [],
+      }
+    case 'mesh.nic_active': {
+      const mesh = ev('mesh') || ev('iface') || 'mesh'
+      const iface = ev('iface')
+      return {
+        title: `Active ${mesh} virtual interface${iface ? ` (${iface})` : ''}`,
+        detail: 'A third-party mesh interface is up locally; verify proxy split-routing rules if traffic stalls.',
+        fix: [],
+      }
+    }
+    case 'mesh.easytier_self': {
+      const ip = ev('ip') || ev('self_ip') || ev('virtual_ip') || '<Mesh IP>'
+      return {
+        title: `EasyTier node online (${ip})`,
+        detail: 'EasyTier CLI reported an active local virtual node.',
+        fix: [],
+      }
+    }
+    case 'mesh.easytier_direct': {
+      const peer = ev('peer') || '<hostname>'
+      const rtt = ev('rtt_ms')
+      return {
+        title: `EasyTier peer ${peer}: Direct P2P${rtt ? ` (${rtt} ms)` : ''}`,
+        detail: '',
+        fix: [],
+      }
+    }
+    case 'mesh.easytier_relay': {
+      const peer = ev('peer') || '<hostname>'
+      const rtt = ev('rtt_ms')
+      return {
+        title: `EasyTier peer ${peer}: Relayed${rtt ? ` (${rtt} ms)` : ''}`,
+        detail: 'Traffic is traversing an EasyTier relay node instead of a direct UDP tunnel.',
+        fix: ['Check NAT type in L4 and ensure UDP hole-punching traffic bypasses proxy TUN rules.'],
+      }
+    }
+    case 'mesh.zerotier_self': {
+      const id = ev('node_id') || ev('self_id') || ev('addr') || ''
+      return {
+        title: `ZeroTier node online${id ? ` (${id})` : ''}`,
+        detail: 'ZeroTier local daemon is active and ready to manage virtual networks.',
+        fix: [],
+      }
+    }
+    case 'mesh.zerotier_network_unauth': {
+      const net = ev('network_id') || ev('subnet') || ev('mesh') || 'network'
+      return {
+        title: `ZeroTier network ${net} is awaiting authorization`,
+        detail: 'This device has joined the network but has not been authorized in ZeroTier Central yet, so no virtual IP or peer routing is active.',
+        fix: ['Approve this node ID in your ZeroTier Central controller console and re-run diagnostics.'],
+      }
+    }
+    case 'mesh.zerotier_direct': {
+      const peer = ev('peer') || '<hostname>'
+      const rtt = ev('rtt_ms')
+      return {
+        title: `ZeroTier peer ${peer}: Direct P2P${rtt ? ` (${rtt} ms)` : ''}`,
+        detail: '',
+        fix: [],
+      }
+    }
+    case 'mesh.zerotier_relay': {
+      const peer = ev('peer') || '<hostname>'
+      const rtt = ev('rtt_ms')
+      return {
+        title: `ZeroTier peer ${peer}: Relayed via root/planet${rtt ? ` (${rtt} ms)` : ''}`,
+        detail: 'Packets are being forwarded through a ZeroTier relay instead of direct peer-to-peer.',
+        fix: ['Verify NAT mapping in L4 and ensure host firewall rules allow ZeroTier UDP 9993.'],
+      }
+    }
+    case 'proxy.dns_fakeip_hijack': {
+      const domain = ev('domain') || ev('host') || 'mesh/streaming domains'
+      const fakeIp = ev('resolved_ip') || ev('ip')
+      return {
+        title: `Proxy Fake-IP DNS hijack detected${fakeIp ? ` (${fakeIp})` : ''}`,
+        detail: `Queries for ${domain} returned a synthetic proxy Fake-IP address instead of the real endpoint, which can disrupt peer discovery or direct mesh connectivity.`,
+        fix: preserveCodeFixes(['Add the affected domains to your proxy fake-ip-filter list:']),
+      }
+    }
+    case 'probe.udp_unreachable': {
+      const target = ev('target') || ev('pairing') || 'target listener'
+      return {
+        title: `Dual-end UDP probe unreachable (${target})`,
+        detail: 'No authenticated UDP echo response was received. Confirm the host 90s listener is active, the pairing code matches, and the host firewall allows inbound UDP.',
+        fix: [
+          'Re-start the 90s Host Echo listener on the controlled machine and copy a fresh pairing code.',
+          'Check the F1 Host Firewall chapter or allow the probe UDP port on your mesh interface.',
+        ],
+      }
+    }
+    case 'probe.mtu_ok': {
+      const mtu = ev('path_mtu')
+      const pkt = ev('sunshine_packet_size')
+      return {
+        title: `Path MTU verified${mtu ? `: ${mtu} B` : ''}${pkt ? ` (Sunshine packet size ${pkt} B)` : ''}`,
+        detail: ev('df_enforced') === 'true'
+          ? 'DF (Don’t Fragment) probing confirmed unfragmented UDP delivery across the tunnel.'
+          : 'Path MTU check passed with best-effort DF handling.',
+        fix: [],
+      }
+    }
+    case 'probe.mtu_blackhole': {
+      const mtu = ev('path_mtu')
+      const pkt = ev('sunshine_packet_size')
+      return {
+        title: `Path MTU blackhole detected${mtu ? ` (safe ceiling ${mtu} B)` : ''}`,
+        detail: 'Oversized UDP frames were silently dropped across the tunnel—a common cause of Moonlight black screens or stuttering right after pairing.',
+        fix: [
+          pkt
+            ? `Set Sunshine packet_size to ${pkt} B (or lower) and match the mesh interface MTU accordingly.`
+            : 'Lower Sunshine packet_size (e.g. 1180–1240 B) and check mesh interface MTU.',
+        ],
+      }
+    }
+    case 'probe.jitter_excellent': {
+      const p50 = ev('rtt_p50_ms')
+      const jitter = ev('jitter_ms')
+      return {
+        title: `Streaming jitter excellent${p50 ? ` (P50 ${p50} ms` : ''}${jitter ? `${p50 ? ', ' : ' ('}jitter ${jitter} ms)` : p50 ? ')' : ''}`,
+        detail: 'Packet pacing is tight and well-suited for low-latency 60fps remote play.',
+        fix: [],
+      }
+    }
+    case 'probe.jitter_moderate': {
+      const p99 = ev('rtt_p99_ms')
+      const jitter = ev('jitter_ms')
+      return {
+        title: `Moderate streaming jitter detected${jitter ? ` (${jitter} ms)` : ''}${p99 ? ` · P99 ${p99} ms` : ''}`,
+        detail: 'Frame pacing shows occasional spikes that may cause minor micro-stutter on high bitrates.',
+        fix: ['Prefer wired Ethernet or lower Moonlight bitrate slightly if spikes repeat.'],
+      }
+    }
+    case 'probe.jitter_severe': {
+      const p99 = ev('rtt_p99_ms')
+      const jitter = ev('jitter_ms')
+      const loss = ev('loss_pct')
+      return {
+        title: `Severe streaming jitter${jitter ? ` (${jitter} ms)` : ''}${loss ? ` · loss ${loss}%` : ''}${p99 ? ` · P99 ${p99} ms` : ''}`,
+        detail: 'High delay variance or packet loss will cause visible stutter, macro-blocking, or disconnects.',
+        fix: ['Switch to wired Ethernet, verify the peer is Direct P2P (not relayed), and cap bitrate to the recommended ceiling.'],
+      }
+    }
+    case 'probe.stream_prescription': {
+      const recMbps = ev('recommended_mbps')
+      const recRes = ev('recommended_res')
+      const pkt = ev('sunshine_packet_size')
+      const ach = ev('achieved_mbps')
+      return {
+        title: `Streaming prescription: ${recMbps ? `${recMbps} Mbps` : 'auto'}${recRes ? ` · ${recRes}` : ''}`,
+        detail: [
+          ach ? `Measured ${ach} Mbps` : '',
+          pkt ? `Sunshine packet_size ${pkt} B` : '',
+          ev('rtt_p50_ms') ? `P50 ${ev('rtt_p50_ms')} ms` : '',
+          ev('rtt_p99_ms') ? `P99 ${ev('rtt_p99_ms')} ms` : '',
+          ev('loss_pct') ? `loss ${ev('loss_pct')}%` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        fix: pkt ? [`Apply Sunshine packetsize = ${pkt} and start Moonlight at ${recMbps || 'the recommended'} Mbps (${recRes || 'tuned preset'}).`] : [],
+      }
+    }
     default:
       return {
         title: cleanRedactedTokensEn(f.title),
@@ -749,6 +1246,11 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
     lead = en
       ? 'Gateway proxy ARP is blocking peer-to-peer LAN traffic. Connect over mesh virtual IPs instead.'
       : '当前子网由网关代答 ARP，同网段设备无法直通，建议改用虚拟组网地址访问。'
+  } else if (map['firewall.mesh_public_profile'] && map['firewall.mesh_public_profile'][0].severity === 'fail') {
+    headline = en ? 'Mesh Firewall Set to Public' : '组网网卡被设为公用防火墙'
+    lead = en
+      ? 'The host firewall marks your mesh interface as Public, blocking inbound streaming and peer probes. Check F1 and the hardening preview below.'
+      : '系统防火墙将组网虚拟网卡归类为公用网络，入站串流与探测包可能被拦截；可查看 F1 与下方只读加固预览。'
   } else if (map['nat.udp_blocked']) {
     headline = en ? 'Outbound UDP Blocked' : '当前网络限制了 UDP 出站'
     lead = en
@@ -843,6 +1345,17 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
     l1.name = en ? 'Streaming Partial' : '串流半通'
     l1.sub = en ? 'Pairing OK / 48010 blocked' : '配对通 / 48010 阻断'
     l1.section = 'peer'
+  }
+  if (map['firewall.mesh_public_profile'] && map['firewall.mesh_public_profile'][0].severity === 'fail' && l1.sev !== 'fail') {
+    l1.sev = 'fail'
+    l1.name = en ? 'Firewall Public' : '防火墙公用'
+    l1.sub = en ? 'Mesh inbound blocked' : '组网入站受阻'
+    l1.section = 'firewall'
+  } else if (map['firewall.host_exposed_public'] && l1.sev === 'ok') {
+    l1.sev = 'warn'
+    l1.name = en ? 'Host Exposed' : '端口裸露'
+    l1.sub = en ? 'Check F1 scope' : '核对 F1 防火墙'
+    l1.section = 'firewall'
   }
 
   const uplinkSev: Severity = l0.sev === 'fail' || l1.sev === 'fail' ? 'fail' : l0.sev === 'warn' || l1.sev === 'warn' ? 'warn' : l0.sev
@@ -947,18 +1460,29 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
   }
   const directs = map['tailscale.peer_direct'] || []
   const relays = (map['tailscale.peer_relay'] || []).concat(map['tailscale.peer_relay_lan'] || [])
+  const meshDirects = (map['mesh.easytier_direct'] || []).concat(map['mesh.zerotier_direct'] || [])
+  const meshRelays = (map['mesh.easytier_relay'] || []).concat(map['mesh.zerotier_relay'] || [])
+  const meshUnauth = map['mesh.zerotier_network_unauth'] || []
+  const meshSelf = !!(map['mesh.easytier_self'] || map['mesh.zerotier_self'])
+
   if (map['tailscale.not_running']) {
     l4.sev = 'warn'; l4.name = en ? 'Stopped' : '未启动'; l4.sub = en ? 'Start client' : '请登录启动'
   } else if (map['tailscale.self']) {
-    if (relays.length > 0) {
+    const allDirects = directs.concat(meshDirects)
+    const allRelays = relays.concat(meshRelays)
+    if (allRelays.length > 0) {
       l4.sev = 'warn'
-      l4.name = en ? `${directs.length} Direct / ${relays.length} Relay` : `${directs.length} 直连 / ${relays.length} 中继`
-      l4.sub = map['tailscale.peer_relay_lan'] ? (en ? 'LAN relayed' : '同网绕中继') : en ? 'DERP relay' : '走中继'
-    } else if (directs.length > 0) {
-      const rtt = findEvidence(directs[0], 'rtt_ms')
+      l4.name = en ? `${allDirects.length} Direct / ${allRelays.length} Relay` : `${allDirects.length} 直连 / ${allRelays.length} 中继`
+      l4.sub = map['tailscale.peer_relay_lan'] ? (en ? 'LAN relayed' : '同网绕中继') : en ? 'Relayed peer' : '含中继节点'
+      if (relays.length === 0 && meshRelays.length > 0) l4.section = 'mesh'
+    } else if (allDirects.length > 0) {
+      const rtt = findEvidence(allDirects[0], 'rtt_ms')
       l4.sev = 'ok'
-      l4.name = en ? `${directs.length} Direct P2P` : `${directs.length} 台直连`
+      l4.name = en ? `${allDirects.length} Direct P2P` : `${allDirects.length} 台直连`
       l4.sub = rtt ? `${rtt} ms RTT` : en ? 'Direct OK' : 'P2P 畅通'
+      if (directs.length === 0 && meshDirects.length > 0) l4.section = 'mesh'
+    } else if (meshUnauth.length > 0) {
+      l4.sev = 'warn'; l4.name = en ? 'Mesh Unauth' : '组网待授权'; l4.sub = en ? 'See M1' : '查 M1 详情'; l4.section = 'mesh'
     } else if (map['tailscale.health']) {
       l4.sev = 'warn'; l4.name = en ? 'Health Warn' : '状态告警'; l4.sub = en ? 'See L5' : '查 L5 详情'
     } else if (map['tailscale.peer_idle']) {
@@ -968,7 +1492,30 @@ export function deriveModel(rep: Report, lang: Lang): TelemetryModel {
       l4.sev = 'info'; l4.name = en ? 'Node Ready' : '本机在线'; l4.sub = map['tailscale.peer_offline'] ? (en ? 'Peers offline' : '对端离线') : en ? 'No peers' : '无其他节点'
     }
   }
-  if (!hasTailscale && meshOK) {
+  if (!hasTailscale && (meshDirects.length > 0 || meshRelays.length > 0 || meshUnauth.length > 0 || meshSelf)) {
+    const meshLabel = map['mesh.easytier_self'] || map['mesh.easytier_direct'] || map['mesh.easytier_relay']
+      ? 'EasyTier'
+      : 'ZeroTier'
+    l4.section = 'mesh'
+    if (meshRelays.length > 0) {
+      l4.sev = 'warn'
+      l4.name = en ? `${meshDirects.length} Direct / ${meshRelays.length} Relay` : `${meshDirects.length} 直连 / ${meshRelays.length} 中继`
+      l4.sub = en ? `${meshLabel} relayed` : `${meshLabel} 经中继`
+    } else if (meshUnauth.length > 0) {
+      l4.sev = 'warn'
+      l4.name = en ? 'Unauth Net' : '网络待授权'
+      l4.sub = meshLabel
+    } else if (meshDirects.length > 0) {
+      const rtt = findEvidence(meshDirects[0], 'rtt_ms')
+      l4.sev = 'ok'
+      l4.name = en ? `${meshDirects.length} Direct P2P` : `${meshDirects.length} 台直连`
+      l4.sub = rtt ? `${meshLabel} · ${rtt} ms` : `${meshLabel} Direct`
+    } else {
+      l4.sev = 'info'
+      l4.name = meshLabel
+      l4.sub = en ? 'Mesh node ready' : '节点已在线'
+    }
+  } else if (!hasTailscale && meshOK) {
     const mesh = meshOKName || (en ? 'Mesh' : '组网')
     l4.sev = 'info'
     l4.name = mesh

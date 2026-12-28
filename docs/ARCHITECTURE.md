@@ -27,11 +27,18 @@ tongle/
 │   │   ├── platform_other.go     Linux 等：仅供开发编译
 │   │   └── testdata/{darwin,windows}/   真实命令输出（已脱敏）
 │   ├── checks/
-│   │   ├── netinfo/              网络基础（参考实现，T03 补全）
-│   │   ├── nat/                  STUN：UDP 通不通、好不好打洞（T04）
-│   │   ├── peer/                 设备隔离：ARP 代答 + TCP 探测（T05）
-│   │   ├── proxy/                代理 TUN 与 Tailscale 冲突（T06）
-│   │   └── tailscale/            直连/中继/延迟（T07）
+│   │   ├── netinfo/              网络基础
+│   │   ├── firewall/             本机防火墙、网卡网络类别与入站策略冲突
+│   │   ├── nat/                  STUN：UDP 通不通、好不好打洞
+│   │   ├── peer/                 设备隔离：ARP 代答 + TCP 探测
+│   │   ├── proxy/                代理 TUN 与组网路由/DNS fake-ip 冲突
+│   │   ├── tailscale/            Tailscale 直连/中继/延迟
+│   │   ├── mesh/                 EasyTier / ZeroTier / WireGuard 异地组网
+│   │   └── stream/               本机远控与串流宿主服务自检
+│   ├── meshapi/                  EasyTier / ZeroTier CLI 只读解析封装
+│   ├── probe/                    双端 90s 带认证防放大 UDP 探针与串流处方
+│   ├── change/                   事务化加固预览（只读）、JSON 快照与回滚引擎
+│   ├── diff/                     改前/改后两份 JSON 报告差异对比与渲染
 │   ├── report/                   文本（中文）/ JSON / 单文件交互式 HTML 渲染（含 go:embed 前端）
 │   ├── webui/                    仅监听 127.0.0.1 的本地只读 Web UI（tongle ui，零外部依赖）
 │   ├── redact/                   脱敏（基础版已实现，T08 扩展）
@@ -52,23 +59,32 @@ tongle/
 ```mermaid
 flowchart LR
     CLI["cli：解析参数"] --> ENG["engine.Run：并发 + 超时 + 防崩溃"]
+    CLI --> PROBE["probe：listen / bench"]
+    CLI --> CHANGE["change：fix preview / apply / restore"]
+    CLI --> DIFF["diff：改前/改后报告对比"]
     ENG --> C1["checks/netinfo"]
-    ENG --> C2["checks/nat"]
-    ENG --> C3["checks/peer"]
-    ENG --> C4["checks/proxy"]
-    ENG --> C5["checks/tailscale"]
-    C1 & C3 & C4 --> PLAT["platform.Platform"]
-    C5 --> EXEC["sysexec.Runner"]
+    ENG --> C2["checks/firewall"]
+    ENG --> C3["checks/nat"]
+    ENG --> C4["checks/peer"]
+    ENG --> C5["checks/proxy"]
+    ENG --> C6["checks/tailscale"]
+    ENG --> C7["checks/mesh"]
+    ENG --> C8["checks/stream"]
+    C1 & C2 & C4 & C5 & C7 & C8 --> PLAT["platform.Platform"]
+    C2 & C6 & C7 --> EXEC["sysexec.Runner"]
+    C7 --> MESHAPI["meshapi"]
     PLAT --> EXEC
-    C2 --> NET["UDP 直接发包（STUN）"]
+    C3 --> NET["UDP 直接发包（STUN）"]
+    CHANGE --> EXEC
     ENG --> REP["engine.Report"]
     REP --> TXT["report.WriteText"]
     REP --> JSON["report.WriteJSON"]
+    JSON --> DIFF
     JSON --> RED["redact（--redact 时，仅脱敏 JSON/文本）"]
     TXT --> RED
     RED --> OUT["stdout / -o 文件"]
     RED --> HTML["report.WriteHTMLFromJSON（--html 单文件报告）"]
-    RED --> WEB["webui（127.0.0.1 本地可视化界面）"]
+    RED --> WEB["webui（127.0.0.1 本地只读预览与诊断台）"]
 ```
 
 ## 检查项的标准写法

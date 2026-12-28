@@ -19,12 +19,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/lllujohn/tongle/internal/change"
+	"github.com/lllujohn/tongle/internal/checks/firewall"
+	"github.com/lllujohn/tongle/internal/checks/mesh"
 	"github.com/lllujohn/tongle/internal/checks/peer"
 	"github.com/lllujohn/tongle/internal/checks/proxy"
 	"github.com/lllujohn/tongle/internal/checks/tailscale"
 	"github.com/lllujohn/tongle/internal/engine"
+	"github.com/lllujohn/tongle/internal/finding"
+	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/probe"
 	"github.com/lllujohn/tongle/internal/redact"
 	"github.com/lllujohn/tongle/internal/report"
 	"github.com/lllujohn/tongle/internal/version"
@@ -37,6 +44,8 @@ type Deps struct {
 	PeerCheck        func(cfg peer.Config) engine.Check
 	ProxyCheck       func(cfg proxy.Config) engine.Check
 	TSCheck          func(cfg tailscale.Config) engine.Check
+	FirewallCheck    func() engine.Check
+	MeshCheck        func() engine.Check
 	RedactBytes      func(b []byte, extraHosts []string) []byte
 	CollectHostnames func(rep engine.Report) []string
 	Timeout          time.Duration
@@ -49,6 +58,10 @@ type Server struct {
 	port  int
 	mux   *http.ServeMux
 	srv   *http.Server
+
+	probeMu       sync.Mutex
+	probeListener *probe.Listener
+	probeBindIP   string // 仅测试回环端到端时注入，生产留空
 }
 
 // NewServer 创建 Web UI 服务实例，并生成一次性随机令牌。
@@ -116,12 +129,23 @@ func (s *Server) Start(port int) (string, <-chan error, error) {
 	return fmt.Sprintf("http://127.0.0.1:%d/", s.port), done, nil
 }
 
-// Shutdown 优雅关闭服务。
+// Shutdown 优雅关闭服务并释放任何仍在运行的临时探针监听器。
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.closeProbeListener()
 	if s.srv == nil {
 		return nil
 	}
 	return s.srv.Shutdown(ctx)
+}
+
+func (s *Server) closeProbeListener() {
+	s.probeMu.Lock()
+	ln := s.probeListener
+	s.probeListener = nil
+	s.probeMu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
 }
 
 func (s *Server) registerRoutes() {
@@ -129,6 +153,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/diagnose", s.withAPIAuth(s.handleDiagnose))
 	s.mux.HandleFunc("/api/peer", s.withAPIAuth(s.handlePeer))
 	s.mux.HandleFunc("/api/tailscale", s.withAPIAuth(s.handleTailscale))
+	s.mux.HandleFunc("/api/mesh", s.withAPIAuth(s.handleMesh))
+	s.mux.HandleFunc("/api/probe/listen", s.withAPIAuth(s.handleProbeListen))
+	s.mux.HandleFunc("/api/probe/bench", s.withAPIAuth(s.handleProbeBench))
+	s.mux.HandleFunc("/api/fix/preview", s.withAPIAuth(s.handleFixPreview))
 	s.mux.HandleFunc("/api/export-html", s.withAPIAuth(s.handleExportHTML))
 }
 
@@ -268,6 +296,318 @@ func (s *Server) handleTailscale(w http.ResponseWriter, r *http.Request) {
 	s.writeReportJSON(w, rep, wantRedact)
 }
 
+type meshReq struct {
+	Redact *bool `json:"redact"`
+}
+
+func (s *Server) handleMesh(w http.ResponseWriter, r *http.Request) {
+	var req meshReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantRedact := true
+	if req.Redact != nil {
+		wantRedact = *req.Redact
+	}
+	var check engine.Check = mesh.New()
+	if s.deps.MeshCheck != nil {
+		check = s.deps.MeshCheck()
+	}
+	env := s.deps.NewEnv(s.deps.Timeout)
+	rep := engine.Run(r.Context(), env, "mesh", []engine.Check{check})
+	s.writeReportJSON(w, rep, wantRedact)
+}
+
+func (s *Server) firewallCheck() engine.Check {
+	if s.deps.FirewallCheck != nil {
+		return s.deps.FirewallCheck()
+	}
+	return firewall.New()
+}
+
+type probeListenReq struct {
+	Action   string `json:"action"`
+	TTLSec   int    `json:"ttl_sec"`
+	AllowLAN bool   `json:"allow_lan"`
+	Redact   *bool  `json:"redact"`
+}
+
+type probeCandidateResp struct {
+	DisplayCode string `json:"display_code"`
+	CopyCode    string `json:"copy_code"`
+	IPDisplay   string `json:"ip_display"`
+	Port        int    `json:"port"`
+	Iface       string `json:"iface"`
+	Label       string `json:"label"`
+	Scope       string `json:"scope"`
+}
+
+type probeListenResp struct {
+	Active        bool                 `json:"active"`
+	ExpiresAt     string               `json:"expires_at"`
+	RemainingSec  int                  `json:"remaining_sec"`
+	PacketsServed uint64               `json:"packets_served"`
+	RunsCompleted int                  `json:"runs_completed"`
+	DFEnforced    bool                 `json:"df_enforced"`
+	Candidates    []probeCandidateResp `json:"candidates"`
+}
+
+func (s *Server) handleProbeListen(w http.ResponseWriter, r *http.Request) {
+	var req probeListenReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantRedact := true
+	if req.Redact != nil {
+		wantRedact = *req.Redact
+	}
+
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "start":
+		s.closeProbeListener()
+		ttlSec := req.TTLSec
+		switch {
+		case ttlSec <= 0:
+			ttlSec = 90
+		case ttlSec < 15:
+			ttlSec = 15
+		case ttlSec > 300:
+			ttlSec = 300
+		}
+		var ifaces []platform.Interface
+		if s.deps.NewEnv != nil {
+			if env := s.deps.NewEnv(s.deps.Timeout); env != nil && env.Platform != nil {
+				ifaces, _ = env.Platform.Interfaces(r.Context())
+			}
+		}
+		ln, err := probe.Listen(context.Background(), probe.ListenConfig{
+			BindIP:   s.probeBindIP,
+			TTL:      time.Duration(ttlSec) * time.Second,
+			Once:     false,
+			MaxRuns:  5,
+			AllowLAN: req.AllowLAN,
+			Ifaces:   ifaces,
+		})
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.probeMu.Lock()
+		prev := s.probeListener
+		s.probeListener = ln
+		s.probeMu.Unlock()
+		if prev != nil {
+			_ = prev.Close()
+		}
+		writeJSON(w, http.StatusOK, s.buildProbeListenResp(ln, wantRedact))
+	case "status":
+		s.probeMu.Lock()
+		ln := s.probeListener
+		if ln == nil {
+			s.probeMu.Unlock()
+			writeJSON(w, http.StatusOK, probeListenResp{Active: false, Candidates: []probeCandidateResp{}})
+			return
+		}
+		st := ln.Stats()
+		expired := time.Now().After(ln.ExpiresAt())
+		if !st.Active || expired {
+			s.probeListener = nil
+			s.probeMu.Unlock()
+			_ = ln.Close()
+			writeJSON(w, http.StatusOK, probeListenResp{Active: false, Candidates: []probeCandidateResp{}})
+			return
+		}
+		s.probeMu.Unlock()
+		writeJSON(w, http.StatusOK, s.buildProbeListenResp(ln, wantRedact))
+	case "stop":
+		s.closeProbeListener()
+		writeJSON(w, http.StatusOK, probeListenResp{Active: false, Candidates: []probeCandidateResp{}})
+	default:
+		writeJSONError(w, http.StatusBadRequest, `action 必须是 "start"、"status" 或 "stop"`)
+	}
+}
+
+func (s *Server) buildProbeListenResp(ln *probe.Listener, wantRedact bool) probeListenResp {
+	st := ln.Stats()
+	exp := ln.ExpiresAt()
+	rem := int(time.Until(exp).Round(time.Second).Seconds())
+	if rem < 0 {
+		rem = 0
+	}
+	rawCands := ln.PairingCodes()
+	cands := make([]probeCandidateResp, 0, len(rawCands))
+	for _, c := range rawCands {
+		displayCode := c.Code
+		ipDisplay := c.IP
+		if wantRedact {
+			displayCode = s.redactString(c.Code)
+			ipDisplay = s.redactString(c.IP)
+		}
+		cands = append(cands, probeCandidateResp{
+			DisplayCode: displayCode,
+			CopyCode:    c.Code,
+			IPDisplay:   ipDisplay,
+			Port:        c.Port,
+			Iface:       c.Iface,
+			Label:       c.Label,
+			Scope:       c.Scope,
+		})
+	}
+	return probeListenResp{
+		Active:        st.Active && time.Now().Before(exp),
+		ExpiresAt:     exp.UTC().Format(time.RFC3339),
+		RemainingSec:  rem,
+		PacketsServed: st.PacketsServed,
+		RunsCompleted: st.RunsCompleted,
+		DFEnforced:    st.DFEnforced,
+		Candidates:    cands,
+	}
+}
+
+type probeBenchReq struct {
+	Pairing     string `json:"pairing"`
+	DurationMS  int    `json:"duration_ms"`
+	BitrateMbps int    `json:"bitrate_mbps"`
+	Redact      *bool  `json:"redact"`
+}
+
+type webProbeBenchCheck struct {
+	cfg probe.BenchConfig
+}
+
+func (c webProbeBenchCheck) ID() string    { return "probe" }
+func (c webProbeBenchCheck) Title() string { return "双端串流链路实测" }
+
+func (c webProbeBenchCheck) Run(ctx context.Context, _ *engine.Env) []finding.Finding {
+	res, err := probe.RunBench(ctx, c.cfg)
+	if err != nil {
+		return []finding.Finding{
+			finding.New("probe.udp_unreachable", finding.Fail, "双端 UDP 探针执行失败").
+				WithDetail("执行双端 UDP 探针时发生错误：%v", err).
+				WithEvidence("target", c.cfg.Target.String()).
+				WithEvidence("error", err.Error()),
+		}
+	}
+	return probe.AnalyzeBench(res)
+}
+
+func (s *Server) handleProbeBench(w http.ResponseWriter, r *http.Request) {
+	var req probeBenchReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target, err := probe.ParsePairingCode(req.Pairing)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	durationMS := req.DurationMS
+	switch {
+	case durationMS <= 0:
+		durationMS = 1800
+	case durationMS < 150:
+		durationMS = 150
+	case durationMS > 6000:
+		durationMS = 6000
+	}
+	bitrate := req.BitrateMbps
+	switch {
+	case bitrate <= 0:
+		bitrate = 20
+	case bitrate < 2:
+		bitrate = 2
+	case bitrate > 50:
+		bitrate = 50
+	}
+	wantRedact := true
+	if req.Redact != nil {
+		wantRedact = *req.Redact
+	}
+	timeout := s.deps.Timeout
+	minTimeout := time.Duration(durationMS)*time.Millisecond + 3*time.Second
+	if timeout < minTimeout {
+		timeout = minTimeout
+	}
+	env := &engine.Env{CheckTimeout: timeout}
+	if s.deps.NewEnv != nil {
+		if e := s.deps.NewEnv(timeout); e != nil {
+			env = e
+		}
+	}
+	rep := engine.Run(r.Context(), env, "bench", []engine.Check{
+		webProbeBenchCheck{
+			cfg: probe.BenchConfig{
+				Target:      target,
+				Duration:    time.Duration(durationMS) * time.Millisecond,
+				BitrateMbps: bitrate,
+			},
+		},
+	})
+	s.writeReportJSON(w, rep, wantRedact)
+}
+
+type fixPreviewReq struct {
+	Redact *bool `json:"redact"`
+}
+
+func (s *Server) handleFixPreview(w http.ResponseWriter, r *http.Request) {
+	var req fixPreviewReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantRedact := true
+	if req.Redact != nil {
+		wantRedact = *req.Redact
+	}
+	if s.deps.NewEnv == nil {
+		writeJSONError(w, http.StatusInternalServerError, "缺少运行环境配置")
+		return
+	}
+	env := s.deps.NewEnv(s.deps.Timeout)
+	if env == nil || env.Exec == nil {
+		writeJSONError(w, http.StatusInternalServerError, "缺少系统命令执行器")
+		return
+	}
+	var ifaces []platform.Interface
+	if env.Platform != nil {
+		ifaces, _ = env.Platform.Interfaces(r.Context())
+	}
+	plans, err := change.PreviewAll(r.Context(), runtime.GOOS, ifaces, env.Exec)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if plans == nil {
+		plans = []change.ActionPlan{}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{
+		"os":        runtime.GOOS,
+		"read_only": true,
+		"plans":     plans,
+	}); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "序列化预览结果失败")
+		return
+	}
+	out := buf.Bytes()
+	if wantRedact {
+		if s.deps.RedactBytes != nil {
+			out = s.deps.RedactBytes(out, nil)
+		} else {
+			out = redact.Bytes(out)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
+}
+
 type exportHTMLReq struct {
 	Report   json.RawMessage `json:"report"`
 	Redacted bool            `json:"redacted"`
@@ -369,6 +709,21 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst 
 		return errors.New("请求 JSON 格式无效")
 	}
 	return nil
+}
+
+func (s *Server) redactString(raw string) string {
+	if s.deps.RedactBytes != nil {
+		return string(s.deps.RedactBytes([]byte(raw), nil))
+	}
+	return redact.String(raw)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {

@@ -1,0 +1,13 @@
+{
+  "peers": [
+    {
+      "ipv4Addr": "10.144.144.9",
+      "hostname": "lab-box",
+      "cost": 1,
+      "latMs": 8.2,
+      "tunnelProto": "wg",
+      "natType": "FullCone",
+      "nextHopHostname": ""
+    }
+  ]
+}

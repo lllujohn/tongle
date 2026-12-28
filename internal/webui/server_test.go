@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,231 @@ func TestWebUIIndexAndAPIs(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mode":"static"`) {
 		t.Fatalf("/api/export-html 响应异常（code=%d）", rec.Code)
+	}
+}
+
+func TestWebUINewEndpointsAuthAndMesh(t *testing.T) {
+	srv := newTestServer(t)
+	srv.deps.MeshCheck = func() engine.Check {
+		return stubCheck{
+			id:       "mesh",
+			title:    "异地组网 (EasyTier / ZeroTier)",
+			findings: []finding.Finding{finding.New("mesh.easytier_direct", finding.OK, "节点直连").WithEvidence("peer", "box-a")},
+		}
+	}
+	h := srv.Handler()
+
+	for _, path := range []string{"/api/mesh", "/api/probe/listen", "/api/probe/bench", "/api/fix/preview"} {
+		// 缺少 token -> 403
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+path, bytes.NewBufferString(`{}`))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s 缺少 token 应返回 403，实际 %d", path, rec.Code)
+		}
+
+		// 错误 token -> 403
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+path, bytes.NewBufferString(`{}`))
+		req.Header.Set("X-Tongle-Token", "bad-token")
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s 错误 token 应返回 403，实际 %d", path, rec.Code)
+		}
+
+		// GET -> 405
+		req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+path, nil)
+		req.Header.Set("X-Tongle-Token", srv.Token())
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s 应返回 405，实际 %d", path, rec.Code)
+		}
+	}
+
+	// POST /api/mesh 正常返回报告 JSON
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/mesh", bytes.NewBufferString(`{"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/mesh 状态码 = %d，响应：%s", rec.Code, rec.Body.String())
+	}
+	var rep engine.Report
+	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("/api/mesh 返回非 JSON：%v", err)
+	}
+	if len(rep.Sections) != 1 || rep.Sections[0].CheckID != "mesh" {
+		t.Fatalf("/api/mesh section 异常：%+v", rep.Sections)
+	}
+}
+
+func TestWebUIProbeListenAndBenchLoopbackE2E(t *testing.T) {
+	// 1. 先验证组网候选地址的 display_code 脱敏而 copy_code 保留真实可拨号值。
+	meshSrv := newTestServer(t)
+	meshSrv.deps.NewEnv = func(timeout time.Duration) *engine.Env {
+		return &engine.Env{
+			Platform: &platform.Fake{
+				Ifaces: []platform.Interface{
+					{Name: "utun4", Up: true, Kind: platform.KindTunnel, Addrs: []netip.Prefix{netip.MustParsePrefix("100.101.2.3/32")}},
+				},
+			},
+			Exec:         sysexec.NewFake(),
+			CheckTimeout: timeout,
+		}
+	}
+	defer func() { _ = meshSrv.Shutdown(context.Background()) }()
+	mh := meshSrv.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/listen", bytes.NewBufferString(`{"action":"start","ttl_sec":30,"redact":true}`))
+	req.Header.Set("X-Tongle-Token", meshSrv.Token())
+	rec := httptest.NewRecorder()
+	mh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mesh /api/probe/listen start 状态码 = %d：%s", rec.Code, rec.Body.String())
+	}
+	var meshResp probeListenResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &meshResp); err != nil {
+		t.Fatalf("解析 listen 响应失败：%v", err)
+	}
+	if !meshResp.Active || len(meshResp.Candidates) != 1 {
+		t.Fatalf("mesh listen 响应异常：%+v", meshResp)
+	}
+	mc := meshResp.Candidates[0]
+	if mc.IPDisplay != "100.x.x.x" || !strings.Contains(mc.DisplayCode, "100.x.x.x:") || !strings.Contains(mc.DisplayCode, "#<口令>") {
+		t.Fatalf("display_code / ip_display 未正确脱敏：%+v", mc)
+	}
+	if !strings.HasPrefix(mc.CopyCode, "100.101.2.3:") || strings.Contains(mc.CopyCode, "<口令>") {
+		t.Fatalf("copy_code 应保留真实地址与口令：%+v", mc)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/listen", bytes.NewBufferString(`{"action":"stop"}`))
+	req.Header.Set("X-Tongle-Token", meshSrv.Token())
+	rec = httptest.NewRecorder()
+	mh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mesh stop 状态码 = %d", rec.Code)
+	}
+
+	// 2. 回环端到端：start -> status -> bench(copy_code) -> stop。
+	srv := newTestServer(t)
+	srv.probeBindIP = "127.0.0.1"
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+	h := srv.Handler()
+
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/listen", bytes.NewBufferString(`{"action":"start","ttl_sec":30,"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start 状态码 = %d：%s", rec.Code, rec.Body.String())
+	}
+	var startResp probeListenResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &startResp); err != nil {
+		t.Fatalf("解析 start 响应失败：%v", err)
+	}
+	if !startResp.Active || len(startResp.Candidates) != 1 {
+		t.Fatalf("start 响应异常：%+v", startResp)
+	}
+	cand := startResp.Candidates[0]
+	if !strings.Contains(cand.DisplayCode, "#<口令>") {
+		t.Fatalf("redact=true 时 display_code 应隐藏口令：%q", cand.DisplayCode)
+	}
+	tokenPart := cand.CopyCode[strings.IndexByte(cand.CopyCode, '#')+1:]
+
+	// status
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/listen", bytes.NewBufferString(`{"action":"status","redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"active":true`) {
+		t.Fatalf("status 响应异常（code=%d）：%s", rec.Code, rec.Body.String())
+	}
+
+	// bench with real copy_code
+	benchBody, _ := json.Marshal(map[string]any{
+		"pairing":      cand.CopyCode,
+		"duration_ms":  200,
+		"bitrate_mbps": 10,
+		"redact":       true,
+	})
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/bench", bytes.NewReader(benchBody))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/probe/bench 状态码 = %d：%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), tokenPart) {
+		t.Fatalf("/api/probe/bench 脱敏模式下泄露了口令：%s", rec.Body.String())
+	}
+	var benchRep engine.Report
+	if err := json.Unmarshal(rec.Body.Bytes(), &benchRep); err != nil {
+		t.Fatalf("/api/probe/bench JSON 非法：%v", err)
+	}
+	if len(benchRep.Sections) != 1 || benchRep.Sections[0].CheckID != "probe" {
+		t.Fatalf("/api/probe/bench section 异常：%+v", benchRep.Sections)
+	}
+	foundPresc := false
+	for _, f := range benchRep.Sections[0].Findings {
+		if f.ID == "probe.stream_prescription" {
+			foundPresc = true
+		}
+	}
+	if !foundPresc {
+		t.Fatalf("/api/probe/bench 缺少 probe.stream_prescription：%+v", benchRep.Sections[0].Findings)
+	}
+
+	// bad pairing code -> 400
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/bench", bytes.NewBufferString(`{"pairing":"bad-code"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("非法配对码应返回 400，实际 %d", rec.Code)
+	}
+
+	// stop
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/probe/listen", bytes.NewBufferString(`{"action":"stop"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"active":false`) {
+		t.Fatalf("stop 响应异常（code=%d）：%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWebUIFixPreviewReadOnlyAndNoApply(t *testing.T) {
+	srv := newTestServer(t)
+	h := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/fix/preview", bytes.NewBufferString(`{"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/fix/preview 状态码 = %d：%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		OS       string `json:"os"`
+		ReadOnly bool   `json:"read_only"`
+		Plans    []any  `json:"plans"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("/api/fix/preview JSON 非法：%v", err)
+	}
+	if !payload.ReadOnly || payload.OS == "" || payload.Plans == nil {
+		t.Fatalf("/api/fix/preview 字段异常：%+v", payload)
+	}
+
+	// Web UI 永久只读：apply / restore 必须 404（即便携带合法令牌）
+	for _, forbiddenPath := range []string{"/api/fix/apply", "/api/fix/restore"} {
+		req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+forbiddenPath, bytes.NewBufferString(`{"id":"x"}`))
+		req.Header.Set("X-Tongle-Token", srv.Token())
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("POST %s 必须返回 404，实际 %d", forbiddenPath, rec.Code)
+		}
 	}
 }

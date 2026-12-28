@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -74,24 +75,28 @@ type MeshIfaceInfo = ExtraMeshCheck
 
 // Facts 是 Analyze 需要的全部事实。
 type Facts struct {
-	Ifaces          []platform.Interface
-	IfacesErr       error
-	Default4        platform.Route
-	Default4Err     error
-	Table4          []platform.Route
-	Table4Err       error
-	ProxyTUNs       []ProxyTUN
-	HasTailscale    bool
-	AllOnlineDirect bool
-	TailscaleIfs    []platform.Interface
-	TSTargetChecks  []RouteCheck
-	EndpointChecks  []RouteCheck
-	LANCheck        *RouteCheck
-	MagicDNSName    string
-	MagicDNSAddrs   []netip.Addr
-	UserTargets     []netip.Addr
-	ExtraMeshChecks []ExtraMeshCheck
+	Ifaces           []platform.Interface
+	IfacesErr        error
+	Default4         platform.Route
+	Default4Err      error
+	Table4           []platform.Route
+	Table4Err        error
+	ProxyTUNs        []ProxyTUN
+	HasTailscale     bool
+	AllOnlineDirect  bool
+	TailscaleIfs     []platform.Interface
+	TSTargetChecks   []RouteCheck
+	EndpointChecks   []RouteCheck
+	LANCheck         *RouteCheck
+	MagicDNSName     string
+	MagicDNSAddrs    []netip.Addr
+	FakeIPProbeAddrs []netip.Addr
+	OS               string
+	UserTargets      []netip.Addr
+	ExtraMeshChecks  []ExtraMeshCheck
 }
+
+const fakeIPProbeHost = "tongle-fakeip-probe.ts.net"
 
 var splitRoutePrefixes = map[netip.Prefix]bool{
 	netip.MustParsePrefix("0.0.0.0/1"):     true,
@@ -109,7 +114,10 @@ var splitRoutePrefixes = map[netip.Prefix]bool{
 }
 
 func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
-	f := Facts{UserTargets: append([]netip.Addr(nil), c.cfg.Targets...)}
+	f := Facts{
+		OS:          runtime.GOOS,
+		UserTargets: append([]netip.Addr(nil), c.cfg.Targets...),
+	}
 
 	f.Ifaces, f.IfacesErr = env.Platform.Interfaces(ctx)
 	if f.IfacesErr != nil {
@@ -246,6 +254,15 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	wg.Wait()
 
 	f.MagicDNSAddrs = magicDNSAddrs
+	if len(f.ProxyTUNs) > 0 && (f.MagicDNSName == "" || !containsFakeIP(f.MagicDNSAddrs)) {
+		lookup := c.lookupIP4
+		if lookup == nil {
+			lookup = defaultLookupIP4
+		}
+		if ips, err := lookup(ctx, fakeIPProbeHost); err == nil {
+			f.FakeIPProbeAddrs = ips
+		}
+	}
 	f.LANCheck = lanCheck
 	return Analyze(f)
 }
@@ -347,6 +364,9 @@ func Analyze(f Facts) []finding.Finding {
 		}
 		if !hijacked {
 			out = append(out, finding.New("proxy.tailscale_absent", finding.Skip, "没有检测到正在运行的 Tailscale，跳过组网路由冲突检查"))
+		}
+		if hf, ok := fakeIPHijackFinding(f); ok {
+			out = append(out, hf)
 		}
 		return out
 	}
@@ -527,9 +547,11 @@ func Analyze(f Facts) []finding.Finding {
 		out = append(out, fnd)
 	}
 
-	// 5. MagicDNS fake-ip 检查
+	// 5. MagicDNS fake-ip 检查（未命中时再看主动 fake-ip 探针，避免重复告警）
+	magicDNSFakeIPEmitted := false
 	for _, a := range f.MagicDNSAddrs {
 		if netx.Classify(a) == netx.ClassFakeIP {
+			magicDNSFakeIPEmitted = true
 			out = append(out, finding.New("proxy.magicdns_fakeip", finding.Warn,
 				"Tailscale 设备域名被代理 fake-ip 劫持了").
 				WithDetail("查询本机 MagicDNS 域名 %s 时返回了代理软件的假地址 %s（198.18.0.0/15）。用设备名远程连接时会连到错误地址。", f.MagicDNSName, a).
@@ -537,6 +559,11 @@ func Analyze(f Facts) []finding.Finding {
 				WithEvidence("magicdns_query", f.MagicDNSName).
 				WithEvidence("resolved_ip", a.String()))
 			break
+		}
+	}
+	if !magicDNSFakeIPEmitted {
+		if hf, ok := fakeIPHijackFinding(f); ok {
+			out = append(out, hf)
 		}
 	}
 
@@ -735,4 +762,32 @@ func nonZeroPrefix(p netip.Prefix) string {
 		return "默认/未知网段"
 	}
 	return p.String()
+}
+
+func containsFakeIP(addrs []netip.Addr) bool {
+	for _, a := range addrs {
+		if netx.Classify(a) == netx.ClassFakeIP {
+			return true
+		}
+	}
+	return false
+}
+
+func fakeIPHijackFinding(f Facts) (finding.Finding, bool) {
+	for _, a := range f.FakeIPProbeAddrs {
+		if netx.Classify(a) == netx.ClassFakeIP {
+			goos := f.OS
+			if goos == "" {
+				goos = runtime.GOOS
+			}
+			return finding.New("proxy.dns_fakeip_hijack", finding.Warn,
+				"检测到代理 DNS fake-ip 正在劫持组网与内网域名").
+				WithDetail("主动探测组网测试域名 %s 时返回了代理软件的假地址 %s（198.18.0.0/15）。这会导致 Tailscale MagicDNS、局域网主机名以及 STUN 打洞探测域名解析异常。",
+					fakeIPProbeHost, a).
+				WithFix(dnsFakeIPHijackFix(goos)...).
+				WithEvidence("probe_host", fakeIPProbeHost).
+				WithEvidence("resolved_ip", a.String()), true
+		}
+	}
+	return finding.Finding{}, false
 }

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "8056c2e21c000001",
+    "nwid": "8056c2e21c000001",
+    "name": "dorm-net",
+    "status": "OK",
+    "type": "PRIVATE",
+    "mac": "02:aa:bb:cc:dd:ee",
+    "portDeviceName": "zt3f9a1b2c",
+    "assignedAddresses": ["192.168.192.10/24"]
+  },
+  {
+    "id": "8056c2e21c000002",
+    "name": "lab-net",
+    "status": "ACCESS_DENIED",
+    "type": "PRIVATE",
+    "portDeviceName": "zt3f9a1b2d",
+    "assignedAddresses": []
+  }
+]

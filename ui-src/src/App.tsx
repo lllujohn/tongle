@@ -9,7 +9,10 @@ import {
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
 import { AmbientStage } from '@/components/AmbientStage'
+import { HardeningPanel } from '@/components/HardeningPanel'
 import { IsometricStack } from '@/components/IsometricStack'
+import { SnapshotDiffBar } from '@/components/SnapshotDiffBar'
+import { StreamLabDeck } from '@/components/StreamLabDeck'
 import {
   buildMarkdownSummary,
   CHECK_META,
@@ -30,6 +33,7 @@ import {
   type Report,
   type Severity,
 } from '@/lib/diagnostics'
+import { compareReports, type DiffEntryKind } from '@/lib/diff'
 
 function readBootstrap(): { boot: BootstrapData; logoURI: string } {
   const root = document.getElementById('root')
@@ -150,6 +154,10 @@ export default function App() {
     typeof boot.default_redact === 'boolean' ? boot.default_redact : !!boot.redacted
   )
   const [report, setReport] = useState<Report | null>(boot.report || null)
+  const [baselineReport, setBaselineReport] = useState<Report | null>(null)
+  const [importedReport, setImportedReport] = useState<Report | null>(null)
+  const [importedName, setImportedName] = useState('')
+  const [viewingImported, setViewingImported] = useState(false)
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [selectedLayer, setSelectedLayer] = useState(-1)
@@ -201,16 +209,33 @@ export default function App() {
     }
   }, [lang, t.htmlLang, t.docTitle])
 
-  const telemetry = useMemo(() => (report ? deriveModel(report, lang) : null), [report, lang])
-  const sections = useMemo(() => sortedSections(report), [report])
+  const displayReport = viewingImported && importedReport ? importedReport : report
+  const telemetry = useMemo(() => (displayReport ? deriveModel(displayReport, lang) : null), [displayReport, lang])
+  const sections = useMemo(() => sortedSections(displayReport), [displayReport])
+  const diffResult = useMemo(() => {
+    if (viewingImported && importedReport && baselineReport) {
+      return compareReports(baselineReport, importedReport)
+    }
+    if (baselineReport && report) {
+      return compareReports(baselineReport, report)
+    }
+    if (importedReport && report) {
+      return compareReports(importedReport, report)
+    }
+    return null
+  }, [baselineReport, importedReport, report, viewingImported])
 
   const effectiveLayer = selectedLayer >= 0 ? selectedLayer : telemetry?.priorityIdx ?? 0
   const totalMs = useMemo(
-    () => (report?.sections || []).reduce((acc, s) => acc + (s.elapsed_ms || 0), 0),
-    [report]
+    () => (displayReport?.sections || []).reduce((acc, s) => acc + (s.elapsed_ms || 0), 0),
+    [displayReport]
   )
-  const osLabel = report?.os ? OS_LABELS[report.os] || report.os : boot.os ? OS_LABELS[boot.os] || boot.os : ''
-  const archLabel = report?.arch || boot.arch || ''
+  const osLabel = displayReport?.os
+    ? OS_LABELS[displayReport.os] || displayReport.os
+    : boot.os
+      ? OS_LABELS[boot.os] || boot.os
+      : ''
+  const archLabel = displayReport?.arch || boot.arch || ''
 
   const apiPost = useCallback(
     async (path: string, payload: unknown) => {
@@ -290,6 +315,7 @@ export default function App() {
         const res = await apiPost('/api/diagnose', { redact: wantRedact })
         const rep: Report = await res.json()
         setReport(rep)
+        setViewingImported(false)
         setSelectedLayer(-1)
         if (notifySuccess) {
           toast.success(wantRedact ? t.rerunDoneRedacted : t.rerunDoneRaw)
@@ -317,6 +343,7 @@ export default function App() {
   const mergeSection = useCallback((singleRep: Report) => {
     const incoming = singleRep.sections?.[0]
     if (!incoming) return
+    setViewingImported(false)
     setReport((prev) => {
       if (!prev?.sections) return singleRep
       const next = prev.sections.slice()
@@ -391,9 +418,9 @@ export default function App() {
   }
 
   const handleExportHTML = async () => {
-    if (!isLive || !report || busy) return
+    if (!isLive || !displayReport || busy) return
     try {
-      const res = await apiPost('/api/export-html', { report, redacted: redact })
+      const res = await apiPost('/api/export-html', { report: displayReport, redacted: redact })
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -433,21 +460,29 @@ export default function App() {
     }
   }, [telemetry, totalFindings])
 
+  const hasProbeSection = useMemo(() => sections.some((s) => s.check_id === 'probe'), [sections])
+
   const canonicalChapters = useMemo(() => {
     const byId = new Map(sections.map((s) => [s.check_id, s]))
-    return [
+    const base = [
       { id: 'netinfo', tag: 'L1', layerIdx: 0 },
       { id: 'peer', tag: 'L2', layerIdx: 1 },
+      { id: 'firewall', tag: 'F1', layerIdx: 1 },
       { id: 'proxy', tag: 'L3', layerIdx: 2 },
       { id: 'nat', tag: 'L4', layerIdx: 3 },
       { id: 'tailscale', tag: 'L5', layerIdx: 4 },
+      { id: 'mesh', tag: 'M1', layerIdx: 4 },
       { id: 'stream', tag: 'S1', layerIdx: 4 },
-    ].map((c) => {
+    ]
+    if (hasProbeSection) {
+      base.push({ id: 'probe', tag: 'P1', layerIdx: 4 })
+    }
+    return base.map((c) => {
       const sec = byId.get(c.id)
       const st = sec ? sectionStats(sec, lang) : { worst: 'skip' as Severity, label: en ? 'Ready' : '待实测' }
       return { ...c, label: t.jumps[c.id] || c.id, statusLabel: st.label, sev: st.worst, exists: Boolean(sec) }
     })
-  }, [sections, lang, en, t.jumps])
+  }, [sections, hasProbeSection, lang, en, t.jumps])
 
   const visibleSections = useMemo(() => {
     return sections
@@ -648,34 +683,45 @@ export default function App() {
             {meterSegments.fail > 0 && <div className="h-full bg-red-500 transition-all duration-500" style={{ width: `${meterSegments.fail}%` }} />}
           </div>
 
-          {/* Clean L1–S1 Quick Index Grid (hairline-separated, quiet matte) */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-            {canonicalChapters.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onMouseEnter={() => setHoverLayer(c.layerIdx)}
-                onMouseLeave={() => setHoverLayer(-1)}
-                onClick={() => {
-                  setSelectedLayer(c.layerIdx)
-                  scrollToChapter(c.id)
-                }}
-                className={`group flex cursor-pointer flex-col items-start gap-1.5 rounded-[16px] border px-3.5 py-3 text-left transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 ${
-                  hoverLayer === c.layerIdx && c.tag !== 'S1'
-                    ? 'border-black/25 bg-black/[0.045] dark:border-white/25 dark:bg-white/[0.06]'
-                    : 'border-black/[0.07] bg-black/[0.02] hover:border-black/20 hover:bg-black/[0.04] dark:border-white/[0.07] dark:bg-white/[0.025] dark:hover:border-white/20 dark:hover:bg-white/[0.05]'
-                }`}
-              >
-                <div className="flex w-full items-center justify-between">
-                  <span className="font-mono-num text-[11px] font-semibold tracking-[0.06em] text-neutral-500 dark:text-neutral-400">
-                    {c.tag}
+          {/* Clean L1–S1 (and dynamic P1) Quick Index Grid */}
+          <div
+            className={`mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 ${
+              hasProbeSection ? 'lg:grid-cols-9' : 'lg:grid-cols-8'
+            }`}
+          >
+            {canonicalChapters.map((c) => {
+              const isPrimaryLayer = ['L1', 'L2', 'L3', 'L4', 'L5'].includes(c.tag)
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onMouseEnter={() => setHoverLayer(c.layerIdx)}
+                  onMouseLeave={() => setHoverLayer(-1)}
+                  onClick={() => {
+                    setSelectedLayer(c.layerIdx)
+                    scrollToChapter(c.id)
+                  }}
+                  className={`group flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-[16px] border px-3 py-3 text-left transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 ${
+                    hoverLayer === c.layerIdx && isPrimaryLayer
+                      ? 'border-black/25 bg-black/[0.045] dark:border-white/25 dark:bg-white/[0.06]'
+                      : 'border-black/[0.07] bg-black/[0.02] hover:border-black/20 hover:bg-black/[0.04] dark:border-white/[0.07] dark:bg-white/[0.025] dark:hover:border-white/20 dark:hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between">
+                    <span className="font-mono-num text-[11px] font-semibold tracking-[0.06em] text-neutral-500 dark:text-neutral-400">
+                      {c.tag}
+                    </span>
+                    <span className={`size-2 rounded-full ${sevDotClass(c.sev)}`} />
+                  </div>
+                  <span className="w-full truncate text-[12.5px] font-medium text-neutral-900 dark:text-neutral-100">
+                    {c.label}
                   </span>
-                  <span className={`size-2 rounded-full ${sevDotClass(c.sev)}`} />
-                </div>
-                <span className="text-[13px] font-medium text-neutral-900 dark:text-neutral-100">{c.label}</span>
-                <span className={`font-mono-num text-[11px] ${sevTextClass(c.sev)}`}>{c.statusLabel}</span>
-              </button>
-            ))}
+                  <span className={`font-mono-num w-full truncate text-[11px] ${sevTextClass(c.sev)}`}>
+                    {c.statusLabel}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </section>
 
@@ -771,8 +817,66 @@ export default function App() {
           </section>
         )}
 
-        {/* Dossier Control Bar — decluttered: 1 GlassTabs filter + 1 GlassButtonGroup toolbar */}
+        {/* Dual-End Stream Lab (interactive in live mode, oscilloscope-only in static reports containing probe data) */}
+        <StreamLabDeck
+          isLive={isLive}
+          redact={redact}
+          lang={lang}
+          isDark={isDark}
+          isNarrow={isNarrow}
+          motionPaused={motionPaused}
+          report={displayReport}
+          apiPost={apiPost}
+          onMergeReport={(rep) => {
+            mergeSection(rep)
+            toast.success(t.probeBenchDone)
+          }}
+          onCopy={handleCopy}
+        />
+
+        {/* Collapsible Read-Only Hardening Preview (live mode only) */}
+        <HardeningPanel
+          isLive={isLive}
+          redact={redact}
+          lang={lang}
+          apiPost={apiPost}
+          onCopy={handleCopy}
+        />
+
+        {/* Dossier Control Bar — snapshot diff bar + 1 GlassTabs filter + 1 GlassButtonGroup toolbar */}
         <section className="mt-12">
+          <SnapshotDiffBar
+            currentReport={report}
+            baselineReport={baselineReport}
+            importedReport={importedReport}
+            importedName={importedName}
+            viewingImported={viewingImported}
+            diffResult={diffResult}
+            lang={lang}
+            onPinBaseline={() => {
+              if (!report) return
+              setBaselineReport(report)
+              toast.success(t.diffPinnedToast)
+            }}
+            onClearBaseline={() => {
+              setBaselineReport(null)
+              toast.success(t.diffClearedToast)
+            }}
+            onImportReport={(rep, filename) => {
+              setImportedReport(rep)
+              setImportedName(filename)
+              toast.success(t.diffImportedToast)
+            }}
+            onToggleViewImported={() => setViewingImported((v) => !v)}
+            onExitImport={() => {
+              setImportedReport(null)
+              setImportedName('')
+              setViewingImported(false)
+            }}
+            onJumpToSection={scrollToChapter}
+            onError={(msg) => toast.error(msg)}
+          />
+
           <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
             <GlassTabs
               aria-label={en ? 'Dossier filter' : '卷宗筛选'}
@@ -789,7 +893,7 @@ export default function App() {
               <GlassButtonGroupSeparator />
               <GlassButtonGroupItem
                 onClick={() => {
-                  const md = buildMarkdownSummary(report, telemetry, lang, redact, report?.version || boot.version)
+                  const md = buildMarkdownSummary(displayReport, telemetry, lang, redact, displayReport?.version || boot.version)
                   if (md) handleCopy(md, t.copiedMD)
                 }}
               >
@@ -798,7 +902,7 @@ export default function App() {
               {isLive && (
                 <>
                   <GlassButtonGroupSeparator />
-                  <GlassButtonGroupItem disabled={busy || !report} onClick={handleExportHTML}>
+                  <GlassButtonGroupItem disabled={busy || !displayReport} onClick={handleExportHTML}>
                     {t.exportHtml}
                   </GlassButtonGroupItem>
                 </>
@@ -806,7 +910,7 @@ export default function App() {
               <GlassButtonGroupSeparator />
               <GlassButtonGroupItem
                 onClick={() => {
-                  if (report) handleCopy(JSON.stringify(report, null, 2), redact ? t.copiedRedactedJson : t.copiedRawJson)
+                  if (displayReport) handleCopy(JSON.stringify(displayReport, null, 2), redact ? t.copiedRedactedJson : t.copiedRawJson)
                 }}
               >
                 {t.copyJson}
@@ -818,7 +922,7 @@ export default function App() {
           <div className="flex flex-col gap-5">
             {visibleSections.length === 0 ? (
               <div className="rounded-[28px] border border-black/10 bg-white/90 py-14 text-center text-[14px] text-neutral-500 dark:border-white/[0.09] dark:bg-[#0B0C0F]/90 dark:text-neutral-400">
-                {report ? t.emptyFilter : t.emptyReport}
+                {displayReport ? t.emptyFilter : t.emptyReport}
               </div>
             ) : (
               visibleSections.map(({ sec, items }) => {
@@ -865,14 +969,41 @@ export default function App() {
                           { key: 'probe_id', value: f.id },
                           ...evItems.map((e) => ({ key: e.key, value: en ? cleanRedactedTokensEn(e.value) : e.value })),
                         ]
+                        const diffKind: DiffEntryKind | undefined = diffResult?.by_finding_key[`${sec.check_id}|${f.id}`]
+                        const diffBadge = diffKind
+                          ? diffKind === 'resolved'
+                            ? {
+                                label: t.diffBadgeResolved,
+                                cls: 'border-[#0A6CFF]/30 bg-[#0A6CFF]/[0.08] text-[#0A6CFF] dark:border-[#78B4FF]/35 dark:bg-[#78B4FF]/10 dark:text-[#78B4FF]',
+                              }
+                            : diffKind === 'regressed'
+                              ? {
+                                  label: t.diffBadgeRegressed,
+                                  cls: 'border-red-500/30 bg-red-500/[0.08] text-red-700 dark:border-red-400/35 dark:bg-red-400/10 dark:text-red-300',
+                                }
+                              : diffKind === 'improved_info'
+                                ? {
+                                    label: t.diffBadgeImproved,
+                                    cls: 'border-black/14 bg-black/[0.04] text-neutral-700 dark:border-white/16 dark:bg-white/[0.06] dark:text-neutral-200',
+                                  }
+                                : {
+                                    label: t.diffBadgeMetric,
+                                    cls: 'border-amber-500/30 bg-amber-500/[0.08] text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300',
+                                  }
+                          : null
 
                         return (
                           <div key={`${f.id}-${idx}`} className="py-5 first:pt-5 last:pb-1">
                             <div className="flex items-start gap-3.5">
                               <span className={`mt-2 size-2 shrink-0 rounded-full ${sevDotClass(f.severity)}`} />
                               <div className="min-w-0 flex-1">
-                                <div className="text-[15px] leading-[1.45] font-medium text-neutral-950 dark:text-white">
-                                  {loc.title}
+                                <div className="flex flex-wrap items-center gap-2 text-[15px] leading-[1.45] font-medium text-neutral-950 dark:text-white">
+                                  <span>{loc.title}</span>
+                                  {diffBadge && (
+                                    <span className={`font-mono-num inline-flex h-5 items-center rounded-full border px-2 text-[10.5px] font-medium ${diffBadge.cls}`}>
+                                      {diffBadge.label}
+                                    </span>
+                                  )}
                                 </div>
                                 {loc.detail && (
                                   <p className="mt-1.5 text-[13.5px] leading-[1.65] whitespace-pre-line text-neutral-600 dark:text-neutral-400">
@@ -970,7 +1101,7 @@ export default function App() {
               </a>
             </GlassButton>
             <span className="font-mono-num text-[11.5px] text-neutral-400 dark:text-neutral-500">
-              {report?.version || boot.version || 'v0.2'} · schema v{report?.schema_version || 1}
+              {displayReport?.version || boot.version || 'v0.2'} · schema v{displayReport?.schema_version || 1}
             </span>
           </div>
         </footer>

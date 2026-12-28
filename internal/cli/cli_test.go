@@ -16,6 +16,7 @@ import (
 	"github.com/lllujohn/tongle/internal/engine"
 	"github.com/lllujohn/tongle/internal/finding"
 	"github.com/lllujohn/tongle/internal/platform"
+	"github.com/lllujohn/tongle/internal/probe"
 	"github.com/lllujohn/tongle/internal/redact"
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
@@ -56,6 +57,12 @@ func testDeps(stdout, stderr *bytes.Buffer, diagFindings, peerFindings []finding
 		},
 		tsCheck: func(tailscale.Config) engine.Check {
 			return fakeCheck{id: "tailscale", title: "Tailscale 连接", findings: []finding.Finding{finding.New("tailscale.not_installed", finding.Skip, "未安装")}}
+		},
+		firewallCheck: func() engine.Check {
+			return fakeCheck{id: "firewall", title: "本机防火墙与入站策略", findings: []finding.Finding{finding.New("firewall.inbound_ok", finding.OK, "策略正常")}}
+		},
+		meshCheck: func() engine.Check {
+			return fakeCheck{id: "mesh", title: "异地组网 (EasyTier / ZeroTier)", findings: []finding.Finding{finding.New("mesh.not_detected", finding.Skip, "未检测到")}}
 		},
 		streamCheck: func() engine.Check {
 			return fakeCheck{id: "stream", title: "远控与串流宿主", findings: []finding.Finding{finding.New("stream.client_mode", finding.Info, "本机当前未开启远控宿主服务")}}
@@ -303,5 +310,212 @@ func TestResolveLaunchArgs(t *testing.T) {
 	got, autoUI = resolveLaunchArgs(nil, false)
 	if autoUI || len(got) != 0 {
 		t.Fatalf("终端无参不应自动进入 ui：got=%v autoUI=%v", got, autoUI)
+	}
+}
+
+func TestFirewallAndMeshCommands(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	code := execute([]string{"firewall"}, deps)
+	if code != ExitOK || !strings.Contains(out.String(), "本机防火墙与入站策略") {
+		t.Fatalf("firewall 输出异常：code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	deps.firewallCheck = nil
+	if code = execute([]string{"firewall"}, deps); code != ExitOK {
+		t.Fatalf("firewallCheck 为 nil 时回退失败：code=%d err=%s", code, errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	code = execute([]string{"mesh"}, deps)
+	if code != ExitOK || !strings.Contains(out.String(), "异地组网") {
+		t.Fatalf("mesh 输出异常：code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	deps.meshCheck = nil
+	if code = execute([]string{"mesh"}, deps); code != ExitOK {
+		t.Fatalf("meshCheck 为 nil 时回退失败：code=%d err=%s", code, errBuf.String())
+	}
+}
+
+func TestRedactMeshPeerAndNWID(t *testing.T) {
+	findings := []finding.Finding{
+		finding.New("mesh.easytier_direct", finding.OK, "EasyTier 节点 labbox：直连").
+			WithEvidence("mesh_peer", "labbox"),
+		finding.New("mesh.zerotier_network_unauth", finding.Warn, "ZeroTier 网络 nwid=8056c2e21c000001 未授权").
+			WithEvidence("nwid", "8056c2e21c000001"),
+	}
+	var out, errBuf bytes.Buffer
+	code := execute([]string{"diagnose", "--json", "--redact"}, testDeps(&out, &errBuf, findings, nil))
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, errBuf.String())
+	}
+	text := out.String()
+	if strings.Contains(text, "labbox") || strings.Contains(text, "8056c2e21c000001") {
+		t.Fatalf("--redact 泄露了 mesh_peer 或 nwid：%s", text)
+	}
+	var rep engine.Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("脱敏后 JSON 非法：%v\n%s", err, text)
+	}
+	if got := rep.Sections[0].Findings[0].Evidence[0].Value; got != "<主机名>" {
+		t.Fatalf("mesh_peer 应脱敏为 <主机名>，实际 %q", got)
+	}
+	if got := rep.Sections[0].Findings[1].Evidence[0].Value; got != "<网络ID>" {
+		t.Fatalf("nwid 应脱敏为 <网络ID> 而非 <主机名>，实际 %q", got)
+	}
+}
+
+func TestBenchValidationAndLoopbackE2E(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"bench", "not-a-valid-code"}, deps); code != ExitError {
+		t.Fatalf("非法配对码退出码应为 %d，得到 %d（stderr=%s）", ExitError, code, errBuf.String())
+	}
+
+	ln, err := probe.Listen(context.Background(), probe.ListenConfig{
+		BindIP: "127.0.0.1",
+		Port:   0,
+		TTL:    10 * time.Second,
+		Once:   true,
+	})
+	if err != nil {
+		t.Fatalf("启动回环探针失败：%v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	codeStr := ln.PrimaryCode()
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	code := execute([]string{"bench", codeStr, "--duration", "200ms", "--json"}, deps)
+	if code != ExitOK {
+		t.Fatalf("bench 回环实测失败：code=%d stderr=%s out=%s", code, errBuf.String(), out.String())
+	}
+	var rep engine.Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("bench 输出不是合法 JSON：%v\n%s", err, out.String())
+	}
+	if len(rep.Sections) != 1 || rep.Sections[0].CheckID != "probe" {
+		t.Fatalf("bench 报告 section 异常：%+v", rep.Sections)
+	}
+	foundPresc := false
+	for _, f := range rep.Sections[0].Findings {
+		if f.ID == "probe.stream_prescription" {
+			foundPresc = true
+		}
+	}
+	if !foundPresc {
+		t.Fatalf("bench 报告缺少 probe.stream_prescription：%+v", rep.Sections[0].Findings)
+	}
+}
+
+func TestFixPreviewReadOnly(t *testing.T) {
+	for _, args := range [][]string{{"fix", "preview", "--json"}, {"fix", "--json"}} {
+		var out, errBuf bytes.Buffer
+		deps := testDeps(&out, &errBuf, nil, nil)
+		code := execute(args, deps)
+		if code != ExitOK {
+			t.Fatalf("%v 退出码应为 %d，得到 %d（stderr=%s）", args, ExitOK, code, errBuf.String())
+		}
+		var payload struct {
+			OS       string `json:"os"`
+			ReadOnly bool   `json:"read_only"`
+			Plans    []any  `json:"plans"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("%v JSON 解析失败：%v\n%s", args, err, out.String())
+		}
+		if !payload.ReadOnly || payload.OS == "" || payload.Plans == nil {
+			t.Fatalf("%v 预览响应字段异常：%+v", args, payload)
+		}
+	}
+
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"fix", "apply", "nonexistent-action"}, deps); code != ExitError {
+		t.Fatalf("不存在的 action-id 应返回 ExitError(%d)，得到 %d", ExitError, code)
+	}
+}
+
+func TestDiffCommandFormats(t *testing.T) {
+	dir := t.TempDir()
+	before := engine.Report{
+		SchemaVersion: engine.SchemaVersion,
+		Tool:          "tongle",
+		OS:            "darwin",
+		Command:       "diagnose",
+		Sections: []engine.Section{{
+			CheckID: "proxy",
+			Title:   "代理冲突",
+			Findings: []finding.Finding{
+				finding.New("proxy.ts_route_hijacked", finding.Fail, "100.101.2.3 被代理接管"),
+			},
+		}},
+	}
+	after := engine.Report{
+		SchemaVersion: engine.SchemaVersion,
+		Tool:          "tongle",
+		OS:            "darwin",
+		Command:       "diagnose",
+		Sections: []engine.Section{{
+			CheckID: "proxy",
+			Title:   "代理冲突",
+			Findings: []finding.Finding{
+				finding.New("proxy.ts_route_ok", finding.OK, "Tailscale 流量正常"),
+			},
+		}},
+	}
+	beforePath := filepath.Join(dir, "before.json")
+	afterPath := filepath.Join(dir, "after.json")
+	bBytes, _ := json.Marshal(before)
+	aBytes, _ := json.Marshal(after)
+	if err := os.WriteFile(beforePath, bBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(afterPath, aBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// text
+	var out, errBuf bytes.Buffer
+	deps := testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"diff", beforePath, afterPath}, deps); code != ExitOK || !strings.Contains(out.String(), "对比报告") {
+		t.Fatalf("diff text 异常：code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// markdown
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"diff", beforePath, afterPath, "--md"}, deps); code != ExitOK || !strings.Contains(out.String(), "## 通了 tongle 对比报告") {
+		t.Fatalf("diff --md 异常：code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// json + redact + -o
+	outPath := filepath.Join(dir, "diff.json")
+	out.Reset()
+	errBuf.Reset()
+	deps = testDeps(&out, &errBuf, nil, nil)
+	if code := execute([]string{"diff", beforePath, afterPath, "--json", "--redact", "-o", outPath}, deps); code != ExitOK {
+		t.Fatalf("diff --json 异常：code=%d err=%q", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "100.101.2.3") {
+		t.Fatalf("diff --redact 未隐藏 IP：%s", out.String())
+	}
+	if !json.Valid(out.Bytes()) {
+		t.Fatalf("diff --json 输出非法：%s", out.String())
+	}
+	saved, err := os.ReadFile(outPath)
+	if err != nil || !bytes.Equal(saved, out.Bytes()) {
+		t.Fatalf("diff -o 写入文件不一致：err=%v", err)
 	}
 }

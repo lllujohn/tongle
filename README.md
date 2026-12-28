@@ -58,8 +58,8 @@
 
 ## 四条安全与隐私原则
 
-1. **默认只读**：当前版本全部检测均为只读诊断，不修改注册表、防火墙、路由、网卡或系统代理（后续 v1.0 涉及本机配置变更将默认 dry-run，显式 `--apply` 才执行且先自动快照备份）。
-2. **仅本机回环**：可视化服务严格绑定 `127.0.0.1` + 一次性随机令牌，局域网其他设备无法访问。
+1. **默认只读**：所有诊断检查与 Web UI 均为只读操作；修改本机防火墙/网卡类别仅支持在命令行显式运行 `tongle fix apply <action-id>`（执行前自动保存 JSON 快照，失败自动回滚，可用 `tongle fix restore --last` 一键还原）。
+2. **仅本机回环**：可视化服务严格绑定 `127.0.0.1` + 一次性随机令牌，局域网其他设备无法访问，且永久不提供写入接口。
 3. **不碰校园网管控**：只做网络诊断与本机合规配置，不提供任何绕过校园认证或计费的功能。
 4. **零遥测与一键脱敏**：无任何数据上报或埋点；页面与 CLI 均支持 `--redact` 隐藏全部个人网络标识。
 
@@ -80,13 +80,21 @@
 
 | 命令 | 作用 |
 | :--- | :--- |
-| `tongle ui` | 启动本地浏览器一体化诊断台（推荐，集成全部功能） |
-| `tongle` / `tongle diagnose` | 终端一键全身体检（含本机远控 / 串流宿主自检），输出大白话文本报告 |
+| `tongle ui` | 启动本地浏览器一体化诊断台（推荐，永久只读预览，集成全部检测与双端探针） |
+| `tongle` / `tongle diagnose` | 终端一键全身体检（网卡、防火墙、代理冲突、NAT、Tailscale、其他组网、串流宿主） |
+| `tongle firewall` | 检查本机防火墙状态、网卡网络类别与远控/串流端口入站策略（只读） |
 | `tongle peer <对方IP>` | 检测同网段两台设备是否被校园网二层隔离（支持 `--ports 3389,22`） |
 | `tongle peer <对方IP> --profile moonlight` | 按远控 / 串流协议预设探测端口；可选 `moonlight`、`rdp`、`rustdesk`、`parsec`、`ssh` |
-| `tongle stream` | 检查本机 Sunshine / RDP / VNC / RustDesk / SSH 宿主就绪度与暴露风险 |
-| `tongle proxy-check` | 检查代理软件 TUN 路由是否与 Tailscale / EasyTier / ZeroTier / WireGuard 冲突 |
+| `tongle proxy-check` | 检查代理软件 TUN 路由与 DNS fake-ip 是否与组网冲突 |
 | `tongle tailscale`（或 `tongle ts --ping`） | 查看各节点直连/中继状态并实测真实往返延迟 |
+| `tongle mesh` | 检查 EasyTier / ZeroTier / WireGuard 异地组网状态（只读） |
+| `tongle stream` | 检查本机 Sunshine / RDP / VNC / RustDesk / SSH 宿主就绪度与暴露风险 |
+| `tongle listen` | 启动带一次性口令的临时 UDP 串流探针服务端（默认 90s 自动退出） |
+| `tongle bench <IP:端口#口令>` | 向对端 `tongle listen` 发起 DF-MTU 与 60fps 突发抖动实测，输出串流处方 |
+| `tongle fix preview` | 100% 只读预览针对当前系统的组网安全加固计划与命令（`tongle fix` 默认执行此子命令） |
+| `tongle fix apply <action-id>` | 显式确认后应用加固计划（执行前原子保存快照，中途失败自动回滚） |
+| `tongle fix snapshots` / `tongle fix restore --last` | 查看已保存的加固快照，或按最近/指定快照 ID 一键回滚 |
+| `tongle diff <before.json> <after.json>` | 对比改前/改后两份 JSON 报告差异（支持 `--md` Markdown 与 `--json` 输出） |
 
 <details>
 <summary>常用全局参数 & 从源码构建（Go 1.22+）</summary>
@@ -116,24 +124,25 @@ make check
 ## 三阶段演进路线图
 
 ```text
-v0.2（当前落地）
+v0.2（已落地）
   多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要
       │
       ▼
-v0.3（下一阶段）
-  双端 60s 临时回声探针：tongle listen --once
+v0.3（已落地）
+  双端 90s 带认证临时 UDP 探针：tongle listen / tongle bench
   实测组网隧道 DF-MTU 分片黑洞与 60fps 视频突发帧 UDP 抖动
-  换算最佳串流码率
+  换算最佳串流码率与 Sunshine Packet Size 处方
       │
       ▼
-v1.0（稳态）
-  internal/change 事务式防火墙 / RDP 安全加固与 JSON 快照一键回滚
+v1.0（核心已落地）
+  internal/checks/{firewall,mesh} + internal/diff（tongle diff）
+  internal/change 事务式防火墙/组网加固预览与 JSON 快照一键回滚
   Web UI 永久保持只读 dry-run 预览
 ```
 
-- **v0.2（当前落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
-- **v0.3（下一阶段）**：双端 60s 临时回声探针（`tongle listen --once`），实测组网隧道 DF-MTU 分片黑洞与 60fps 视频突发帧 UDP 抖动，换算最佳串流码率。
-- **v1.0（稳态）**：`internal/change` 事务式防火墙 / RDP 安全加固与 JSON 快照一键回滚（Web UI 永久保持只读 dry-run 预览）。
+- **v0.2（已落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
+- **v0.3（已落地）**：双端 90s 带认证临时 UDP 探针（`tongle listen` / `tongle bench`），实测 DF-MTU 分片黑洞与 60fps 视频突发帧抖动，输出串流处方。
+- **v1.0（核心已落地）**：`firewall` / `mesh` 深度检查、`proxy.dns_fakeip_hijack`、`tongle diff` 改前改后对比、`internal/change` 事务式加固预览与快照一键回滚（Web UI 永久保持只读 dry-run 预览）。
 
 - [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md) · [任务清单](docs/tasks/INDEX.md)
 - 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

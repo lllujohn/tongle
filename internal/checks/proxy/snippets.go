@@ -72,3 +72,38 @@ rules:
 		"也可把局域网直连网段（如对方设备在校园网内）确认好绕过，避免同校互连也进代理。",
 	}
 }
+
+// dnsFakeIPHijackFix 返回主动探针发现 DNS fake-ip 劫持时的可复制规则片段。
+func dnsFakeIPHijackFix(goos string) []string {
+	filterSnippet := `在 Clash / Mihomo 的配置文件 dns.fake-ip-filter 里加入以下域名：
+dns:
+  fake-ip-filter:
+    - "+.ts.net"
+    - "+.home.arpa"
+    - "+.lan"
+    - "+.local"
+    - "stun.*"`
+
+	var procSnippet string
+	if goos == "windows" {
+		procSnippet = `同时在 rules 最前面为组网与串流进程加直连（Windows）：
+rules:
+  - PROCESS-NAME,tailscaled.exe,DIRECT
+  - PROCESS-NAME,easytier-core.exe,DIRECT
+  - PROCESS-NAME,zerotier-one_x64.exe,DIRECT
+  - PROCESS-NAME,sunshine.exe,DIRECT`
+	} else {
+		procSnippet = `同时在 rules 最前面为组网与串流进程加直连（macOS / Linux）：
+rules:
+  - PROCESS-NAME,tailscaled,DIRECT
+  - PROCESS-NAME,easytier-core,DIRECT
+  - PROCESS-NAME,zerotier-one,DIRECT
+  - PROCESS-NAME,sunshine,DIRECT`
+	}
+
+	return []string{
+		filterSnippet,
+		procSnippet,
+		"修改后在 Clash Verge Rev / Mihomo 里重载配置并重启 TUN，再重跑 `tongle diagnose` 确认。",
+	}
+}

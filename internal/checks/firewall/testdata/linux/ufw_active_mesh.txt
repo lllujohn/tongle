@@ -1,0 +1,6 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+Anywhere on tailscale0     ALLOW       Anywhere
+22/tcp                     ALLOW       Anywhere

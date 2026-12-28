@@ -1,0 +1,43 @@
+[
+  {
+    "cidr": "",
+    "ipv4": "10.144.144.1",
+    "hostname": "laptop-self",
+    "cost": "Local",
+    "lat_ms": "-",
+    "loss_rate": "-",
+    "rx_bytes": "-",
+    "tx_bytes": "-",
+    "tunnel_proto": "-",
+    "nat_type": "PortRestricted",
+    "id": "111111111",
+    "version": "2.2.0"
+  },
+  {
+    "cidr": "",
+    "ipv4": "10.144.144.2",
+    "hostname": "dorm-pc",
+    "cost": "p2p",
+    "lat_ms": "12.4",
+    "loss_rate": "0.0%",
+    "rx_bytes": "1024",
+    "tx_bytes": "2048",
+    "tunnel_proto": "udp",
+    "nat_type": "FullCone",
+    "id": "222222222",
+    "version": "2.2.0"
+  },
+  {
+    "cidr": "",
+    "ipv4": "10.144.144.3",
+    "hostname": "home-nas",
+    "cost": "relay(2)",
+    "lat_ms": 68.5,
+    "loss_rate": "1.2%",
+    "tunnel_proto": "tcp",
+    "nat_type": "Symmetric",
+    "next_hop_hostname": "public-relay-cn",
+    "id": 333333333,
+    "version": "2.2.0"
+  }
+]
