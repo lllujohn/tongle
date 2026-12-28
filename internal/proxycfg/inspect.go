@@ -32,6 +32,7 @@ type AuditSummary struct {
 	TUNStack        string   `json:"tun_stack,omitempty"`
 	RouteExcludes   []string `json:"route_excludes,omitempty"`
 	DNSEnhancedMode string   `json:"dns_enhanced_mode,omitempty"`
+	FakeIPRange     string   `json:"fake_ip_range,omitempty"`
 	FakeIPFilters   []string `json:"fake_ip_filters,omitempty"`
 }
 
@@ -375,6 +376,11 @@ func scanMihomoYAML(r io.Reader) (*AuditSummary, bool) {
 					summary.DNSEnhancedMode = m
 					hasAnyField = true
 				}
+			case "fake-ip-range", "fake_ip_range":
+				if norm, ok := validateFakeIPRange(val); ok {
+					summary.FakeIPRange = norm
+					hasAnyField = true
+				}
 			case "fake-ip-filter", "fake_ip_filter":
 				if items, inline := parseYAMLInlineList(val); inline {
 					for _, item := range items {
@@ -397,6 +403,7 @@ func scanMihomoYAML(r io.Reader) (*AuditSummary, bool) {
 	}
 	if dnsEnabled != nil && !*dnsEnabled {
 		summary.DNSEnhancedMode = ""
+		summary.FakeIPRange = ""
 	}
 	return &summary, true
 }
@@ -413,7 +420,8 @@ type singBoxMinimalConfig struct {
 	} `json:"inbounds"`
 	DNS *struct {
 		FakeIP *struct {
-			Enabled *bool `json:"enabled"`
+			Enabled    *bool  `json:"enabled"`
+			Inet4Range string `json:"inet4_range"`
 		} `json:"fakeip"`
 	} `json:"dns"`
 }
@@ -468,9 +476,24 @@ func decodeSingBoxJSON(r io.Reader) (*AuditSummary, bool) {
 	if cfg.DNS != nil && cfg.DNS.FakeIP != nil {
 		if cfg.DNS.FakeIP.Enabled == nil || *cfg.DNS.FakeIP.Enabled {
 			summary.DNSEnhancedMode = "fake-ip"
+			if norm, ok := validateFakeIPRange(cfg.DNS.FakeIP.Inet4Range); ok {
+				summary.FakeIPRange = norm
+			}
 		}
 	}
 	return &summary, true
+}
+
+func validateFakeIPRange(raw string) (string, bool) {
+	cidr, ok := validateCIDR(raw)
+	if !ok {
+		return "", false
+	}
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil || p.Bits() < 8 {
+		return "", false
+	}
+	return p.Masked().String(), true
 }
 
 func countLeadingSpaces(s string) int {

@@ -589,4 +589,103 @@ func TestWebUITailscaleNetcheckAndProxyOverride(t *testing.T) {
 	if !foundMesh {
 		t.Fatalf("sing-box 缺少 10.144.144.0/24：%v", doc.Inbounds[0].RouteExcludeAddress)
 	}
+
+	// /api/proxy/override clash-script -> 200 JS
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/proxy/override", bytes.NewBufferString(`{"format":"clash-script"}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clash-script 应返回 200，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+	var jsResp proxyOverrideResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &jsResp); err != nil {
+		t.Fatalf("解析 clash-script 响应失败：%v", err)
+	}
+	if jsResp.Filename != "tongle-clash-verge-script.js" || jsResp.Format != "clash-script" {
+		t.Fatalf("clash-script 元数据异常：%+v", jsResp)
+	}
+	if !strings.Contains(jsResp.Content, "function main(config, profileName)") || !strings.Contains(jsResp.Content, "10.144.144.0/24") {
+		t.Fatalf("clash-script 内容异常：\n%s", jsResp.Content)
+	}
+}
+
+func TestWebUIReportViewInstantAndPreservesMergedSections(t *testing.T) {
+	srv := newTestServer(t)
+	diagnoseCalls := 0
+	srv.deps.DiagnoseChecks = func([]string) []engine.Check {
+		diagnoseCalls++
+		return []engine.Check{
+			stubCheck{
+				id:    "tailscale",
+				title: "Tailscale 连接",
+				findings: []finding.Finding{
+					finding.New("tailscale.self", finding.Info, "本机 johns-mbp（100.101.1.2）").
+						WithEvidence("self_name", "johns-mbp"),
+				},
+			},
+		}
+	}
+	h := srv.Handler()
+
+	// 1. 无令牌 -> 403
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/report/view", bytes.NewBufferString(`{"redact":true}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("/api/report/view 无令牌应返回 403，实际 %d", rec.Code)
+	}
+
+	// 2. 首次完整诊断（脱敏）-> diagnoseCalls == 1
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/diagnose", bytes.NewBufferString(`{"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || diagnoseCalls != 1 {
+		t.Fatalf("/api/diagnose 异常：code=%d calls=%d", rec.Code, diagnoseCalls)
+	}
+	if strings.Contains(rec.Body.String(), "johns-mbp") || strings.Contains(rec.Body.String(), "100.101.1.2") {
+		t.Fatalf("脱敏响应泄露了敏感信息：%s", rec.Body.String())
+	}
+
+	// 3. 合并一次 /api/peer 探测结果
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/peer", bytes.NewBufferString(`{"target":"10.20.1.88","ports":[3389],"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/peer 异常：code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. 切到原值（redact: false）-> 不重跑 DiagnoseChecks，且保留 peer 章节与真实 IP
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/report/view", bytes.NewBufferString(`{"redact":false}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/report/view 原值失败：code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if diagnoseCalls != 1 {
+		t.Fatalf("切换原值不应重跑 DiagnoseChecks：calls=%d", diagnoseCalls)
+	}
+	rawBody := rec.Body.String()
+	if !strings.Contains(rawBody, "johns-mbp") || !strings.Contains(rawBody, "100.101.1.2") || !strings.Contains(rawBody, "10.20.1.88") {
+		t.Fatalf("原值响应缺少真实信息或丢失了已合并的 peer 章节：%s", rawBody)
+	}
+
+	// 5. 切回脱敏（redact: true）-> 仍不重跑 DiagnoseChecks，且重新脱敏并保留 peer 章节
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/report/view", bytes.NewBufferString(`{"redact":true}`))
+	req.Header.Set("X-Tongle-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || diagnoseCalls != 1 {
+		t.Fatalf("/api/report/view 脱敏失败：code=%d calls=%d", rec.Code, diagnoseCalls)
+	}
+	maskedBody := rec.Body.String()
+	if strings.Contains(maskedBody, "johns-mbp") || strings.Contains(maskedBody, "100.101.1.2") || strings.Contains(maskedBody, "10.20.1.88") {
+		t.Fatalf("脱敏响应泄露了真实信息：%s", maskedBody)
+	}
+	if !strings.Contains(maskedBody, `"check_id": "peer"`) {
+		t.Fatalf("脱敏响应丢失了已合并的 peer 章节：%s", maskedBody)
+	}
 }

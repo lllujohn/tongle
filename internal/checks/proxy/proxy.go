@@ -263,18 +263,19 @@ func (c *Check) Run(ctx context.Context, env *engine.Env) []finding.Finding {
 	wg.Wait()
 
 	f.MagicDNSAddrs = magicDNSAddrs
-	if len(f.ProxyTUNs) > 0 && (f.MagicDNSName == "" || !containsFakeIP(f.MagicDNSAddrs)) {
+	if len(f.ProxyTUNs) > 0 && c.auditConfig != nil {
+		if audit, err := c.auditConfig(); err == nil {
+			f.ConfigAudit = audit
+		}
+	}
+	customFakeIP, _ := customFakeIPPrefix(f.ConfigAudit)
+	if len(f.ProxyTUNs) > 0 && (f.MagicDNSName == "" || !containsFakeIP(f.MagicDNSAddrs, customFakeIP)) {
 		lookup := c.lookupIP4
 		if lookup == nil {
 			lookup = defaultLookupIP4
 		}
 		if ips, err := lookup(ctx, fakeIPProbeHost); err == nil {
 			f.FakeIPProbeAddrs = ips
-		}
-	}
-	if len(f.ProxyTUNs) > 0 && c.auditConfig != nil {
-		if audit, err := c.auditConfig(); err == nil {
-			f.ConfigAudit = audit
 		}
 	}
 	f.LANCheck = lanCheck
@@ -565,13 +566,18 @@ func Analyze(f Facts) []finding.Finding {
 	}
 
 	// 5. MagicDNS fake-ip 检查（未命中时再看主动 fake-ip 探针，避免重复告警）
+	customFakeIP, _ := customFakeIPPrefix(f.ConfigAudit)
 	magicDNSFakeIPEmitted := false
 	for _, a := range f.MagicDNSAddrs {
-		if netx.Classify(a) == netx.ClassFakeIP {
+		if isFakeIPAddr(a, customFakeIP) {
 			magicDNSFakeIPEmitted = true
+			rangeDesc := "198.18.0.0/15"
+			if netx.Classify(a) != netx.ClassFakeIP && customFakeIP.IsValid() {
+				rangeDesc = customFakeIP.String()
+			}
 			out = append(out, finding.New("proxy.magicdns_fakeip", finding.Warn,
 				"Tailscale 设备域名被代理 fake-ip 劫持了").
-				WithDetail("查询本机 MagicDNS 域名 %s 时返回了代理软件的假地址 %s（198.18.0.0/15）。用设备名远程连接时会连到错误地址。", f.MagicDNSName, a).
+				WithDetail("查询本机 MagicDNS 域名 %s 时返回了代理软件的假地址 %s（%s）。用设备名远程连接时会连到错误地址。", f.MagicDNSName, a, rangeDesc).
 				WithFix(magicDNSFakeIPFix()...).
 				WithEvidence("magicdns_query", f.MagicDNSName).
 				WithEvidence("resolved_ip", a.String()))
@@ -785,9 +791,35 @@ func nonZeroPrefix(p netip.Prefix) string {
 	return p.String()
 }
 
-func containsFakeIP(addrs []netip.Addr) bool {
+func customFakeIPPrefix(audit *proxycfg.AuditSummary) (netip.Prefix, bool) {
+	if audit == nil || audit.FakeIPRange == "" {
+		return netip.Prefix{}, false
+	}
+	p, err := netip.ParsePrefix(audit.FakeIPRange)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	p = p.Masked()
+	if !p.Addr().Is4() || p.Bits() < 8 {
+		return netip.Prefix{}, false
+	}
+	if netx.CGNAT.Overlaps(p) || p.Contains(netip.MustParseAddr("127.0.0.1")) {
+		return netip.Prefix{}, false
+	}
+	return p, true
+}
+
+func isFakeIPAddr(a netip.Addr, custom netip.Prefix) bool {
+	if !a.IsValid() {
+		return false
+	}
+	a = a.Unmap()
+	return netx.Classify(a) == netx.ClassFakeIP || (custom.IsValid() && custom.Contains(a))
+}
+
+func containsFakeIP(addrs []netip.Addr, custom netip.Prefix) bool {
 	for _, a := range addrs {
-		if netx.Classify(a) == netx.ClassFakeIP {
+		if isFakeIPAddr(a, custom) {
 			return true
 		}
 	}
@@ -795,16 +827,21 @@ func containsFakeIP(addrs []netip.Addr) bool {
 }
 
 func fakeIPHijackFinding(f Facts) (finding.Finding, bool) {
+	customFakeIP, _ := customFakeIPPrefix(f.ConfigAudit)
 	for _, a := range f.FakeIPProbeAddrs {
-		if netx.Classify(a) == netx.ClassFakeIP {
+		if isFakeIPAddr(a, customFakeIP) {
 			goos := f.OS
 			if goos == "" {
 				goos = runtime.GOOS
 			}
+			rangeDesc := "198.18.0.0/15"
+			if netx.Classify(a) != netx.ClassFakeIP && customFakeIP.IsValid() {
+				rangeDesc = customFakeIP.String()
+			}
 			return finding.New("proxy.dns_fakeip_hijack", finding.Warn,
 				"检测到代理 DNS fake-ip 正在劫持组网与内网域名").
-				WithDetail("主动探测组网测试域名 %s 时返回了代理软件的假地址 %s（198.18.0.0/15）。这会导致 Tailscale MagicDNS、局域网主机名以及 STUN 打洞探测域名解析异常。",
-					fakeIPProbeHost, a).
+				WithDetail("主动探测组网测试域名 %s 时返回了代理软件的假地址 %s（%s）。这会导致 Tailscale MagicDNS、局域网主机名以及 STUN 打洞探测域名解析异常。",
+					fakeIPProbeHost, a, rangeDesc).
 				WithFix(dnsFakeIPHijackFix(goos)...).
 				WithEvidence("probe_host", fakeIPProbeHost).
 				WithEvidence("resolved_ip", a.String()), true
@@ -861,22 +898,28 @@ func configAuditFinding(f Facts) (finding.Finding, bool) {
 
 	var missingFilters []string
 	if f.ConfigAudit.DNSEnhancedMode == "fake-ip" {
-		hasTS := false
+		hasTSNet := false
+		hasTSCom := false
 		hasSTUN := false
 		for _, item := range f.ConfigAudit.FakeIPFilters {
 			low := strings.ToLower(strings.TrimSpace(item))
 			switch low {
-			case "+.ts.net", "*.ts.net", ".ts.net", "+.tailscale.com":
-				hasTS = true
-			case "stun.*", "+.stun.*":
+			case "+.ts.net", "*.ts.net", ".ts.net":
+				hasTSNet = true
+			case "+.tailscale.com", "*.tailscale.com", ".tailscale.com":
+				hasTSCom = true
+			case "stun.*", "+.stun.*", "stun.*.*", "+.stun.*.*", "stun.*.*.*", "+.stun.*.*.*":
 				hasSTUN = true
 			}
 		}
-		if !hasTS {
+		if (f.HasTailscale || len(f.TailscaleIfs) > 0) && !hasTSNet {
 			missingFilters = append(missingFilters, "+.ts.net")
 		}
+		if (f.HasTailscale || len(f.TailscaleIfs) > 0) && !hasTSCom {
+			missingFilters = append(missingFilters, "+.tailscale.com")
+		}
 		if !hasSTUN {
-			missingFilters = append(missingFilters, "stun.*")
+			missingFilters = append(missingFilters, "stun.*.*")
 		}
 	}
 
@@ -905,19 +948,23 @@ func configAuditFinding(f Facts) (finding.Finding, bool) {
 		goos = runtime.GOOS
 	}
 
-	var fix string
+	var fixes []string
 	if f.ConfigAudit.Format == "sing-box-json" {
-		fix = "在 sing-box 配置中合入以下 TUN 排除网段与 DNS 直连规则片段，保存并重启 TUN：\n" +
-			proxycfg.GenerateSingBoxTUNOverrideJSON(extraMeshPrefixes)
+		fixes = append(fixes, "在 sing-box 配置中合入以下 TUN 排除网段与 DNS 直连规则片段，保存并重启 TUN：\n"+
+			proxycfg.GenerateSingBoxTUNOverrideJSON(extraMeshPrefixes))
 	} else {
-		fix = "在 Clash Verge Rev 的「全局扩展覆写配置（Merge YAML）」中导入以下片段，保存并重启 TUN：\n" +
-			proxycfg.GenerateClashVergeMergeYAML(extraMeshPrefixes, goos)
+		fixes = append(fixes,
+			"推荐（无损追加，不覆盖订阅原有白名单）：在 Clash Verge Rev 的「订阅 → 全局扩展脚本（Script.js）」中合入以下脚本并保存：\n"+
+				proxycfg.GenerateClashVergeScriptJS(extraMeshPrefixes, goos),
+			"备选（独立 Mihomo / 无原白名单时）：在「全局扩展覆写配置（Merge YAML）」或配置文件中加入：\n"+
+				proxycfg.GenerateClashVergeMergeYAML(extraMeshPrefixes, goos),
+		)
 	}
 
 	fnd := finding.New("proxy.config_missing_excludes", finding.Warn,
 		fmt.Sprintf("本机 %s 配置缺少 %d 项组网/STUN 排除规则", clientName, len(missing))).
 		WithDetail("结构化审计发现当前代理配置%s。补充这些排除规则可避免重启代理或切换网络后再次劫持组网与 STUN 打洞流量（审计不会读取或输出你的节点、订阅或密钥）。", strings.Join(detailParts, "；")).
-		WithFix(fix).
+		WithFix(fixes...).
 		WithEvidence("client", clientName).
 		WithEvidence("missing_excludes", strings.Join(missing, ", "))
 	if f.ConfigAudit.TUNStack != "" {

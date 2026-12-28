@@ -145,7 +145,8 @@ v1.0.0（核心就绪，待发布）
 
 - **v0.2（已落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
 - **v0.3（已落地）**：双端 90s 带认证临时 UDP 探针（`tongle listen` / `tongle bench`），实测 DF-MTU 分片黑洞与 60fps 视频突发帧抖动，输出串流处方。
-- **v1.0.0（核心就绪，待发布）**：物理网卡绕过代理 TUN 的 STUN 与只读 Captive Portal 检测、Cookie 防放大双向 60fps UDP 探针（`--direction downlink|uplink`）、Tailscale DERP 延迟雷达与“代理套 DERP”告警、零隐私代理配置审计与最小覆写导出（`--print-override` / `/api/proxy/override`），以及 `firewall` / `mesh` 深度检查、`tongle diff`、`internal/change` 事务式加固预览与快照回滚（Web UI 永久保持只读预览）。
+- **v1.0.1**：新增 Web UI 零 IO 脱敏/原值瞬时切换（`/api/report/view` 内存缓存 + 固定宽度玻璃控件）、无损追加式 Clash Verge `Script.js` 扩展脚本导出（`--override-format clash-script`）、macOS `IPNExtension`/`Tailscale`/`Moonlight` 进程直连规则，以及自定义 `fake-ip-range`（如 `28.0.0.0/8`）劫持识别。
+- **v1.0.0（已发布）**：物理网卡绕过代理 TUN 的 STUN 与只读 Captive Portal 检测、Cookie 防放大双向 60fps UDP 探针（`--direction downlink|uplink`）、Tailscale DERP 延迟雷达与“代理套 DERP”告警、零隐私代理配置审计与最小覆写导出（`--print-override` / `/api/proxy/override`），以及 `firewall` / `mesh` 深度检查、`tongle diff`、`internal/change` 事务式加固预览与快照回滚（Web UI 永久保持只读预览）。
 
 - [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md) · [任务清单](docs/tasks/INDEX.md)
 - 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

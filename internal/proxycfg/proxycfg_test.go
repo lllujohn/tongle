@@ -163,6 +163,7 @@ func TestDiscoverAndAuditValidatorsAnd512KBLimit(t *testing.T) {
 		"    - not-a-cidr",
 		"dns:",
 		"  enhanced-mode: fake-ip",
+		"  fake-ip-range: 28.0.0.1/8",
 		"  enable: false",
 		"  fake-ip-filter:",
 		"    - \"geosite:cn\"",
@@ -182,6 +183,23 @@ func TestDiscoverAndAuditValidatorsAnd512KBLimit(t *testing.T) {
 	}
 	if s.DNSEnhancedMode != "" {
 		t.Errorf("dns.enable=false 时 DNSEnhancedMode 应为空，实际 %q", s.DNSEnhancedMode)
+	}
+	if s.FakeIPRange != "" {
+		t.Errorf("dns.enable=false 时 FakeIPRange 应为空，实际 %q", s.FakeIPRange)
+	}
+
+	customRangeYAML := "dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 28.0.0.1/8\n"
+	cr, ok := scanMihomoYAML(strings.NewReader(customRangeYAML))
+	if !ok || cr.FakeIPRange != "28.0.0.0/8" {
+		t.Errorf("应提取 fake-ip-range=28.0.0.0/8，实际 (%+v, %v)", cr, ok)
+	}
+	invalidRangeYAML := "dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 0.0.0.0/0\n"
+	if ir, ok := scanMihomoYAML(strings.NewReader(invalidRangeYAML)); ok && ir.FakeIPRange != "" {
+		t.Errorf("应拒绝过宽 fake-ip-range /0，实际 %q", ir.FakeIPRange)
+	}
+	sbRangeJSON := `{"inbounds":[{"type":"tun","stack":"system"}],"dns":{"fakeip":{"enabled":true,"inet4_range":"28.0.0.1/8"}}}`
+	if sr, ok := decodeSingBoxJSON(strings.NewReader(sbRangeJSON)); !ok || sr.FakeIPRange != "28.0.0.0/8" {
+		t.Errorf("sing-box 应提取 inet4_range=28.0.0.0/8，实际 (%+v, %v)", sr, ok)
 	}
 	if !reflect.DeepEqual(s.RouteExcludes, []string{"100.64.0.1/10"}) {
 		t.Errorf("RouteExcludes = %v", s.RouteExcludes)
@@ -224,14 +242,21 @@ func TestOverrideGenerators(t *testing.T) {
 		"    - \"+.tailscale.com\"",
 		"    - \"+.derp.tailscale.com\"",
 		"    - \"stun.*\"",
+		"    - \"stun.*.*\"",
 		"    - \"+.stun.*\"",
+		"    - \"+.stun.*.*\"",
 		"    - \"+.lan\"",
 		"    - \"+.local\"",
 		"    - \"+.home.arpa\"",
-		"prepend-rules:\n  - PROCESS-NAME,tailscaled,DIRECT",
+		"prepend-rules:\n  - PROCESS-NAME,IPNExtension,DIRECT",
+		"  - PROCESS-NAME,Tailscale,DIRECT",
+		"  - PROCESS-NAME,tailscaled,DIRECT",
 		"  - PROCESS-NAME,easytier-core,DIRECT",
 		"  - PROCESS-NAME,zerotier-one,DIRECT",
 		"  - PROCESS-NAME,sunshine,DIRECT",
+		"  - PROCESS-NAME,Moonlight,DIRECT",
+		"  - DOMAIN-SUFFIX,ts.net,DIRECT",
+		"  - DOMAIN-SUFFIX,tailscale.com,DIRECT",
 	} {
 		if !strings.Contains(macYAML, wantSub) {
 			t.Errorf("macOS Merge YAML 缺少 %q：\n%s", wantSub, macYAML)
@@ -243,9 +268,14 @@ func TestOverrideGenerators(t *testing.T) {
 
 	winYAML := GenerateClashVergeMergeYAML([]string{"10.144.144.0/24"}, "windows")
 	assertNoSecrets(t, "GenerateClashVergeMergeYAML(windows)", winYAML)
-	for _, wantProc := range []string{"tailscaled.exe", "easytier-core.exe", "zerotier-one.exe", "sunshine.exe"} {
+	for _, wantProc := range []string{"tailscaled.exe", "easytier-core.exe", "zerotier-one.exe", "sunshine.exe", "Moonlight.exe"} {
 		if !strings.Contains(winYAML, "PROCESS-NAME,"+wantProc+",DIRECT") {
 			t.Errorf("Windows Merge YAML 缺少 %s：\n%s", wantProc, winYAML)
+		}
+	}
+	for _, wantDom := range []string{"DOMAIN-SUFFIX,ts.net,DIRECT", "DOMAIN-SUFFIX,tailscale.com,DIRECT"} {
+		if !strings.Contains(winYAML, wantDom) {
+			t.Errorf("Windows Merge YAML 缺少 %s：\n%s", wantDom, winYAML)
 		}
 	}
 
@@ -276,5 +306,32 @@ func TestOverrideGenerators(t *testing.T) {
 	}
 	if len(parsed.DNS.Rules) != 1 || len(parsed.DNS.Rules[0].DomainSuffix) == 0 {
 		t.Errorf("sing-box dns.rules 异常: %+v", parsed.DNS.Rules)
+	}
+
+	macScript := GenerateClashVergeScriptJS([]string{"10.144.144.0/24"}, "darwin")
+	assertNoSecrets(t, "GenerateClashVergeScriptJS(darwin)", macScript)
+	for _, wantSub := range []string{
+		"function main(config, profileName)",
+		"PROCESS-NAME,IPNExtension,DIRECT",
+		"PROCESS-NAME,Tailscale,DIRECT",
+		"PROCESS-NAME,Moonlight,DIRECT",
+		"DOMAIN-SUFFIX,tailscale.io,DIRECT",
+		"\"+.tailscale.com\"",
+		"\"stun.*.*\"",
+		"\"10.144.144.0/24\"",
+		"new Set(config.dns[\"fake-ip-filter\"])",
+	} {
+		if !strings.Contains(macScript, wantSub) {
+			t.Errorf("macOS Script.js 缺少 %q：\n%s", wantSub, macScript)
+		}
+	}
+	winScript := GenerateClashVergeScriptJS([]string{"10.144.144.0/24"}, "windows")
+	assertNoSecrets(t, "GenerateClashVergeScriptJS(windows)", winScript)
+	if !strings.Contains(winScript, "PROCESS-NAME,Moonlight.exe,DIRECT") || strings.Contains(winScript, "IPNExtension") {
+		t.Errorf("Windows Script.js 进程规则异常：\n%s", winScript)
+	}
+	linuxScript := GenerateClashVergeScriptJS(nil, "linux")
+	if strings.Contains(linuxScript, ".exe") || strings.Contains(linuxScript, "IPNExtension") {
+		t.Errorf("Linux Script.js 进程规则异常：\n%s", linuxScript)
 	}
 }

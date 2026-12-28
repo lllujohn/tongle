@@ -128,7 +128,8 @@ func Analyze(f Facts) []finding.Finding { ... } // 纯函数：所有判断逻�
 | 判断"去某 IP 走哪块网卡"用 `RouteTo`（`route get` / `Find-NetRoute`），不自己读路由表 | 系统按最长前缀匹配，还有策略路由、接口作用域路由（ifscope）等细节，自己猜容易错 |
 | NAT 只分"容易打洞 / 难打洞 / UDP 不通"，不分 Full Cone 等四类 | 公网 STUN 服务器基本不支持 RFC 3489 的 CHANGE-REQUEST；Tailscale netcheck 也只看映射是否随目的地变化 |
 | STUN 测量前先检查流量是否被代理 TUN 接管 | 开着 Clash TUN 时，先尝试绑定物理默认网卡（`IP_BOUND_IF` / `IP_UNICAST_IF` / `SO_BINDTODEVICE`）+ 直连 DNS `A` 查询绕过代理实测真实 NAT；无法绕过时明确提示测得的是代理出口，仅在解析失败或全无回应时执行只读 Captive Portal 探测 |
-| 代理配置审计仅解析排除规则并导出最小覆写 | `proxycfg` 不读取、不输出节点、订阅 URL 或密钥；`tongle proxy-check --print-override` / `/api/proxy/override` 仅生成通用的 `route-exclude-address`、`fake-ip-filter` 与进程直连片段 |
+| 代理配置审计仅解析排除规则并导出最小覆写 | `proxycfg` 不读取、不输出节点、订阅 URL 或密钥（额外提取 `fake-ip-range` 以识别 `28.0.0.0/8` 等自定义 Fake-IP 池）；`tongle proxy-check --print-override` / `/api/proxy/override` 推荐导出幂等无损的 `Script.js`（`clash-script`，避免覆盖订阅自带 `fake-ip-filter`，macOS 含 `IPNExtension` 直连），同时保留 `clash-verge` YAML 与 `sing-box` JSON |
+| Web UI 脱敏/原值瞬时切换 | `internal/webui` 在内存中缓存当前完整报告与已合并主动探测章节，新增 `POST /api/report/view` 仅重跑脱敏器而不重跑网络探测；前端双槽位缓存实现往返 `0` 网络请求切换 |
 | Tailscale 读 `status --json` 而不是文本 | 文本格式随版本变化；JSON 字段稳定 |
 | Windows 用 PowerShell + JSON | 中文系统的命令输出是本地化文字 |
 | 不用 emoji 时自动降级为 `[OK]` | 老式 conhost 显示不了 emoji |

@@ -91,9 +91,9 @@
 | `proxy.mesh_route_hijacked` | **Fail** | 某个 ZeroTier / EasyTier / WireGuard 组网子网目标的出口是代理 TUN | 发往组网设备的流量被代理接管，和 Tailscale 一样需要把这些虚拟网段加入代理排除列表 | 已实现 |
 | `proxy.mesh_route_ok` | OK | 组网子网目标的 `RouteTo` 出口是对应的组网虚拟网卡 | 组网流量没有进入代理 TUN，分流正常 | 已实现 |
 | `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
-| `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net` | 已实现 |
-| `proxy.dns_fakeip_hijack` | Warn | 未触发 `proxy.magicdns_fakeip` 且存在代理 TUN 时，主动探测 `tongle-fakeip-probe.ts.net` 返回 `198.18.0.0/15` 地址 | 在 `fake-ip-filter` 中加入 `+.ts.net`、`+.home.arpa`、`+.lan`、`+.local`、`stun.*`，并将组网 / 串流进程加入 `PROCESS-NAME,...,DIRECT`（Windows 用 `.exe` 进程名） | 已实现 |
-| `proxy.config_missing_excludes` | Warn | 检测到代理 TUN 且结构化审计本地 Clash Verge Rev / mihomo / sing-box 配置发现缺少组网 `route-exclude-address` 或 `fake-ip-filter`（不读取节点、订阅或密钥） | 运行 `tongle proxy-check --print-override`（或 `--override-format sing-box`）生成最小覆写配置导入并重启 TUN | 已实现 |
+| `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` 或审计到的自定义 `fake-ip-range`（如 `28.0.0.0/8`） | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net`、`+.tailscale.com` | 已实现 |
+| `proxy.dns_fakeip_hijack` | Warn | 未触发 `proxy.magicdns_fakeip` 且存在代理 TUN 时，主动探测 `tongle-fakeip-probe.ts.net` 返回 `198.18.0.0/15` 或自定义 `fake-ip-range` 地址 | 在 `fake-ip-filter` 中加入 `+.ts.net`、`+.tailscale.com`、`+.home.arpa`、`+.lan`、`+.local`、`stun.*.*`，并将组网 / 串流进程加入 `PROCESS-NAME,...,DIRECT`（macOS 含 `IPNExtension`/`Tailscale`/`Moonlight`，Windows 用 `.exe`） | 已实现 |
+| `proxy.config_missing_excludes` | Warn | 检测到代理 TUN 且结构化审计本地 Clash Verge Rev / mihomo / sing-box 配置发现缺少组网 `route-exclude-address` 或 `fake-ip-filter`（不读取节点、订阅或密钥） | 推荐运行 `tongle proxy-check --print-override --override-format clash-script` 导出无损追加 `Script.js`（不覆盖原订阅白名单），或用默认 `clash-verge` / `sing-box` 覆写片段导入并重启 TUN | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |
 

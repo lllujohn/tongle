@@ -182,6 +182,8 @@ export default function App() {
   const [flashID, setFlashID] = useState('')
 
   const peerInputRef = useRef<HTMLInputElement>(null)
+  const viewCacheRef = useRef<{ redacted: Report | null; raw: Report | null }>({ redacted: null, raw: null })
+  const redactSeqRef = useRef(0)
   const t = I18N[lang]
   const en = lang === 'en'
 
@@ -319,6 +321,8 @@ export default function App() {
       try {
         const res = await apiPost('/api/diagnose', { redact: wantRedact })
         const rep: Report = await res.json()
+        redactSeqRef.current++
+        viewCacheRef.current = wantRedact ? { redacted: rep, raw: null } : { redacted: null, raw: rep }
         setReport(rep)
         setViewingImported(false)
         setSelectedLayer(-1)
@@ -361,10 +365,14 @@ export default function App() {
         sections: next,
       }
       merged.summary = computeSummary(merged)
+      const activeKey = redact ? 'redacted' : 'raw'
+      const otherKey = redact ? 'raw' : 'redacted'
+      viewCacheRef.current[activeKey] = merged
+      viewCacheRef.current[otherKey] = null
       return merged
     })
     setTimeout(() => scrollToChapter(incoming.check_id), 90)
-  }, [scrollToChapter])
+  }, [redact, scrollToChapter])
 
   const handlePeerSubmit = async (ev: FormEvent) => {
     ev.preventDefault()
@@ -422,22 +430,25 @@ export default function App() {
     }
   }
 
-  const handleExportClashOverride = async () => {
+  const handleExportClashOverride = async (format: 'clash-script' | 'clash-verge' = 'clash-script') => {
     if (!isLive || overrideBusy) return
     setOverrideBusy(true)
     try {
-      const res = await apiPost('/api/proxy/override', { format: 'clash-verge' })
+      const res = await apiPost('/api/proxy/override', { format })
       const data: ProxyOverrideResponse = await res.json()
-      const blob = new Blob([data.content || ''], { type: 'text/yaml;charset=utf-8' })
+      const isScript = format === 'clash-script'
+      const blob = new Blob([data.content || ''], {
+        type: isScript ? 'text/javascript;charset=utf-8' : 'text/yaml;charset=utf-8',
+      })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = data.filename || 'tongle-clash-verge-override.yaml'
+      a.download = data.filename || (isScript ? 'tongle-clash-verge-script.js' : 'tongle-clash-verge-override.yaml')
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1000)
-      toast.success(t.exportedClashOverride)
+      toast.success(isScript ? t.exportedClashScript : t.exportedClashOverride)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error')
     } finally {
@@ -465,10 +476,31 @@ export default function App() {
   }
 
   const toggleRedact = () => {
-    if (!isLive || busy) return
+    if (!isLive) return
     const next = !redact
     setRedact(next)
-    runDiagnose(next, { notifySuccess: false, notifyError: true }).catch(() => {})
+    const slot = next ? 'redacted' : 'raw'
+    const cached = viewCacheRef.current[slot]
+    if (cached) {
+      redactSeqRef.current++
+      setReport(cached)
+      return
+    }
+    const seq = ++redactSeqRef.current
+    apiPost('/api/report/view', { redact: next })
+      .then((res) => res.json() as Promise<Report>)
+      .then((rep) => {
+        viewCacheRef.current[slot] = rep
+        if (seq === redactSeqRef.current) {
+          setReport(rep)
+        }
+      })
+      .catch((err) => {
+        if (seq === redactSeqRef.current) {
+          setRedact(!next)
+          toast.error(err instanceof Error ? err.message : 'Error')
+        }
+      })
   }
 
   const totalFindings = useMemo(() => {
@@ -582,20 +614,20 @@ export default function App() {
           </a>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <GlassButtonGroup aria-label="Preferences" size={isNarrow ? 'sm' : 'md'} material="clear">
+            <GlassButtonGroup aria-label="Preferences" tempo="quick" size={isNarrow ? 'sm' : 'md'} material="clear">
               <GlassButtonGroupItem
                 aria-label={redact ? t.redactOn : t.redactOff}
                 aria-pressed={redact}
-                disabled={!isLive || busy}
+                disabled={!isLive}
                 onClick={toggleRedact}
                 className="gap-1.5"
               >
                 {redact ? <ShieldGlyph /> : <EyeGlyph />}
-                <span className="hidden sm:inline">{redact ? t.redactOn : t.redactOff}</span>
+                <span className="hidden text-center sm:inline-block sm:w-[3.5rem]">{redact ? t.redactOn : t.redactOff}</span>
               </GlassButtonGroupItem>
               <GlassButtonGroupSeparator />
               <GlassButtonGroupItem onClick={() => setLang((v) => (v === 'zh' ? 'en' : 'zh'))}>
-                <span className="font-mono-num text-[11.5px] font-semibold sm:text-[12px]">{t.langSwitch}</span>
+                <span className="font-mono-num inline-block w-[1.5rem] text-center text-[11.5px] font-semibold sm:text-[12px]">{t.langSwitch}</span>
               </GlassButtonGroupItem>
               <GlassButtonGroupSeparator />
               <GlassButtonGroupItem
@@ -1049,7 +1081,7 @@ export default function App() {
                   <article
                     key={sec.check_id}
                     data-section-id={sec.check_id}
-                    className={`scroll-mt-24 rounded-[28px] border bg-white/95 p-6 shadow-[0_12px_36px_rgba(0,0,0,0.035)] transition-all duration-300 sm:p-7 dark:bg-[#0B0C0F]/95 ${
+                    className={`scroll-mt-24 rounded-[28px] border bg-white/95 p-6 shadow-[0_12px_36px_rgba(0,0,0,0.035)] transition-[border-color,box-shadow,background-color] duration-200 sm:p-7 dark:bg-[#0B0C0F]/95 ${
                       isFlashed
                         ? 'border-[#0A6CFF] ring-2 ring-[#0A6CFF]/20'
                         : 'border-black/10 dark:border-white/[0.09]'
@@ -1066,14 +1098,24 @@ export default function App() {
                       </div>
                       <div className="font-mono-num flex flex-wrap items-center gap-3 text-[11.5px]">
                         {isLive && sec.check_id === 'proxy' && (
-                          <button
-                            type="button"
-                            disabled={overrideBusy}
-                            onClick={handleExportClashOverride}
-                            className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border border-black/14 bg-white px-3 font-sans text-[11.5px] font-medium text-neutral-800 transition-[border-color,color,background-color] hover:border-[#0A6CFF]/50 hover:text-[#0A6CFF] disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/16 dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:border-[#78B4FF]/55 dark:hover:text-[#78B4FF]"
-                          >
-                            {t.exportClashOverride}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={overrideBusy}
+                              onClick={() => handleExportClashOverride('clash-script')}
+                              className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border border-[#0A6CFF]/35 bg-[#0A6CFF]/[0.08] px-3 font-sans text-[11.5px] font-medium text-[#0A6CFF] transition-[border-color,color,background-color] hover:border-[#0A6CFF]/60 hover:bg-[#0A6CFF]/[0.14] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#78B4FF]/40 dark:bg-[#78B4FF]/[0.10] dark:text-[#78B4FF] dark:hover:border-[#78B4FF]/65 dark:hover:bg-[#78B4FF]/[0.18]"
+                            >
+                              {t.exportClashScript}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={overrideBusy}
+                              onClick={() => handleExportClashOverride('clash-verge')}
+                              className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border border-black/14 bg-white px-3 font-sans text-[11.5px] font-medium text-neutral-800 transition-[border-color,color,background-color] hover:border-[#0A6CFF]/50 hover:text-[#0A6CFF] disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/16 dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:border-[#78B4FF]/55 dark:hover:text-[#78B4FF]"
+                            >
+                              {t.exportClashOverride}
+                            </button>
+                          </div>
                         )}
                         <span className={`inline-flex items-center gap-1.5 font-medium ${sevTextClass(st.worst)}`}>
                           <span className={`size-1.5 rounded-full ${sevDotClass(st.worst)}`} />
@@ -1146,7 +1188,11 @@ export default function App() {
                                         if (nl > 0) {
                                           const lead = step.slice(0, nl).trim()
                                           const code = step.slice(nl + 1).replace(/\s+$/, '')
-                                          const label = code.trim().startsWith('"') ? t.cfgSingbox : t.cfgClash
+                                          const label = code.includes('function main(')
+                                            ? t.cfgClashScript
+                                            : code.trim().startsWith('"') || code.trim().startsWith('{')
+                                              ? t.cfgSingbox
+                                              : t.cfgClash
                                           return (
                                             <li key={sIdx}>
                                               <div>{renderInlineText(lead, (v) => handleCopy(v))}</div>

@@ -217,7 +217,9 @@ export const I18N = {
     derpCustom: '自建',
     derpPortmap: '端口映射',
     derpPortmapNone: '无',
-    exportClashOverride: '导出 Clash 覆写',
+    exportClashScript: '导出扩展脚本 (.js)',
+    exportedClashScript: '已导出 Clash Verge 无损扩展脚本 (.js)',
+    exportClashOverride: '导出覆写 (.yaml)',
     exportedClashOverride: '已导出 Clash Verge Rev 覆写配置',
     filterOptions: [
       { value: 'all' as FilterMode, label: '全部' },
@@ -272,6 +274,7 @@ export const I18N = {
       stream: '串流',
       probe: '对测',
     } as Record<string, string>,
+    cfgClashScript: 'Clash Verge 扩展脚本 (Script.js)',
     cfgClash: 'Clash / Mihomo 排除配置',
     cfgSingbox: 'sing-box 排除配置',
     probeLabTitle: '双端串流实测舱',
@@ -430,7 +433,9 @@ export const I18N = {
     derpCustom: 'Custom',
     derpPortmap: 'Portmap',
     derpPortmapNone: 'None',
-    exportClashOverride: 'Clash Override (.yaml)',
+    exportClashScript: 'Clash Script (.js)',
+    exportedClashScript: 'Clash Verge non-destructive Script.js downloaded',
+    exportClashOverride: 'Merge (.yaml)',
     exportedClashOverride: 'Clash Verge Rev override YAML downloaded',
     filterOptions: [
       { value: 'all' as FilterMode, label: 'All' },
@@ -485,6 +490,7 @@ export const I18N = {
       stream: 'Stream',
       probe: 'Probe',
     } as Record<string, string>,
+    cfgClashScript: 'Clash Verge Global Script (Script.js)',
     cfgClash: 'Clash / Mihomo Exclusion',
     cfgSingbox: 'sing-box Exclusion',
     probeLabTitle: 'Dual-End Stream Lab',
@@ -905,12 +911,20 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
       const client = ev('client') || 'Proxy'
       const missing = ev('missing_excludes') || 'mesh subnets'
       const tunStack = ev('tun_stack')
-      const enLeads = [
-        'Add the following missing exclusions to your Clash / Mihomo TUN config:',
-        'Or add the equivalent exclusions to your sing-box TUN inbound config:',
-      ]
-      const translateYamlCommentsEn = (code: string) =>
+      const translateSnippetCommentsEn = (code: string) =>
         code
+          .replace(
+            '// Clash Verge Rev / Mihomo Party 全局扩展脚本 (Script.js)',
+            '// Clash Verge Rev / Mihomo Party Global Extend Script (Script.js)'
+          )
+          .replace(
+            '// 导入位置：订阅 → 全局扩展脚本（Script.js）；保存后重新激活订阅。',
+            '// Import under: Profiles → Global Extend Script (Script.js); save and reactivate profile.'
+          )
+          .replace(
+            '// 使用 Set 无损追加，不会覆盖原有规则或订阅自带的 fake-ip-filter。',
+            '// Appends via Set without overwriting existing rules or subscription fake-ip-filter entries.'
+          )
           .replace('# Clash Verge Rev 全局扩展覆写 (Merge YAML)', '# Clash Verge Rev Global Merge Override (YAML)')
           .replace(
             '# 导入位置：订阅 → 右键/全局扩展覆写配置；保存后重启 TUN。',
@@ -920,19 +934,28 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
             '# 本片段仅补充组网/STUN 排除规则，不会改动现有节点或订阅地址。',
             '# Adds mesh/STUN exclusion rules only; never alters existing nodes or subscriptions.'
           )
-      const fixes = origFix.map((raw, i) => {
+          .replace(
+            '# 注意：若原订阅已有大量 fake-ip-filter，建议改用「全局扩展脚本 (Script.js)」追加以避免覆盖原有列表。',
+            '# Note: if your profile already lists many fake-ip-filter entries, append via Global Extend Script.js to avoid overwriting them.'
+          )
+      const fixes = origFix.map((raw) => {
         const nl = raw.indexOf('\n')
         if (nl > 0) {
-          const code = translateYamlCommentsEn(raw.slice(nl + 1))
-          const lead = enLeads[i] || 'Add the following exclusion snippet to your proxy config:'
+          const rawCode = raw.slice(nl + 1)
+          const code = translateSnippetCommentsEn(rawCode)
+          const lead = rawCode.includes('function main(')
+            ? 'Recommended (non-destructive append; preserves existing subscription filters) — paste into Clash Verge Rev Global Extend Script (Script.js) and reactivate your profile:'
+            : rawCode.trim().startsWith('{') || rawCode.trim().startsWith('"')
+              ? 'Merge these TUN route exclusions and DNS direct rules into your sing-box config and restart TUN:'
+              : 'Alternative (standalone Mihomo or Merge YAML) — add these exclusions to your proxy config:'
           return `${lead}\n${code}`
         }
         return CJK_RE.test(raw)
-          ? 'Use the Clash Override (.yaml) button in the L3 header to export a ready-to-import override profile.'
+          ? 'Use Clash Script (.js) or Merge (.yaml) in the L3 header to export a ready-to-import profile.'
           : cleanRedactedTokensEn(raw)
       })
       if (fixes.length === 0) {
-        fixes.push('Use the Clash Override (.yaml) button in the L3 header to export a ready-to-import override profile.')
+        fixes.push('Use Clash Script (.js) or Merge (.yaml) in the L3 header to export a ready-to-import profile.')
       }
       return {
         title: `${client} TUN config is missing mesh exclusions`,
@@ -1025,16 +1048,37 @@ export function localizeFindingForEn(f: Finding): { title: string; detail: strin
       }
     }
     case 'tailscale.peer_idle': {
+      const idlePeers = (f.evidence || [])
+        .filter((e) => e.key === 'idle_peer' && e.value)
+        .map((e) => cleanRedactedTokensEn(e.value))
+      if (idlePeers.length > 0) {
+        return {
+          title: `${idlePeers.length} online peer${idlePeers.length > 1 ? 's are' : ' is'} idle`,
+          detail: `Idle peers: ${idlePeers.join(', ')}. Run Measure RTT & DERP above to wake the tunnel and check direct vs. relay path.`,
+          fix: [],
+        }
+      }
       const peer = ev('peer') || '<hostname>'
       const os = ev('os')
       return {
         title: `${peer}${os ? ` (${os})` : ''}: Online (idle)`,
-        detail: 'Run Measure RTT in the probe deck above to wake the tunnel and test direct vs. relay path.',
+        detail: 'Run Measure RTT & DERP in the probe deck above to wake the tunnel and test direct vs. relay path.',
         fix: [],
       }
     }
-    case 'tailscale.peer_offline':
+    case 'tailscale.peer_offline': {
+      const offlinePeers = (f.evidence || [])
+        .filter((e) => e.key === 'offline_peer' && e.value)
+        .map((e) => cleanRedactedTokensEn(e.value))
+      if (offlinePeers.length > 0) {
+        return {
+          title: `${offlinePeers.length} offline peer${offlinePeers.length > 1 ? 's' : ''}: ${offlinePeers.join(', ')}`,
+          detail: 'These devices are not currently running Tailscale online.',
+          fix: [],
+        }
+      }
       return { title: `${ev('peer') || '<hostname>'}: Offline`, detail: '', fix: [] }
+    }
     case 'tailscale.derp_via_proxy': {
       const proxyTun = ev('proxy_tun') || 'TUN'
       const relayedPeers = ev('relayed_peers')

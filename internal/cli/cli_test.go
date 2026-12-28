@@ -624,6 +624,19 @@ func TestProxyCheckPrintOverride(t *testing.T) {
 		t.Fatalf("-o 输出文件与 stdout 不一致：err=%v", err)
 	}
 
+	// clash-script JS
+	out.Reset()
+	errBuf.Reset()
+	if code := execute([]string{"proxy-check", "--print-override", "--override-format", "clash-script"}, makeDeps(&out, &errBuf)); code != ExitOK {
+		t.Fatalf("proxy-check --print-override --override-format clash-script 失败：code=%d stderr=%s", code, errBuf.String())
+	}
+	scriptText := out.String()
+	for _, want := range []string{"function main(config, profileName)", "10.144.144.0/24", "new Set("} {
+		if !strings.Contains(scriptText, want) {
+			t.Errorf("Clash Script.js 缺少 %q：\n%s", want, scriptText)
+		}
+	}
+
 	// sing-box JSON
 	out.Reset()
 	errBuf.Reset()

@@ -516,7 +516,7 @@ func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
 	if !ok || miss.Severity != finding.Warn {
 		t.Fatalf("应命中 proxy.config_missing_excludes(Warn)：%v", got)
 	}
-	if !strings.Contains(miss.Title, "Clash Verge Rev") || !strings.Contains(miss.Title, "2 项") {
+	if !strings.Contains(miss.Title, "Clash Verge Rev") || !strings.Contains(miss.Title, "3 项") {
 		t.Errorf("标题不符合预期：%s", miss.Title)
 	}
 	evidenceMap := func(f finding.Finding) map[string]string {
@@ -527,7 +527,7 @@ func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
 		return m
 	}
 	missEv := evidenceMap(miss)
-	for _, want := range []string{"+.ts.net", "stun.*"} {
+	for _, want := range []string{"+.ts.net", "+.tailscale.com", "stun.*.*"} {
 		if !strings.Contains(miss.Detail, want) {
 			t.Errorf("detail 缺少 %q：%s", want, miss.Detail)
 		}
@@ -538,8 +538,8 @@ func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
 	if missEv["client"] != "Clash Verge Rev" || missEv["tun_stack"] != "mixed" {
 		t.Errorf("evidence 不符合预期：%v", miss.Evidence)
 	}
-	if !strings.Contains(strings.Join(miss.Fix, "\n"), "route-exclude-address:") {
-		t.Errorf("Fix 应包含 Merge YAML 片段：%v", miss.Fix)
+	if len(miss.Fix) < 2 || !strings.Contains(miss.Fix[0], "function main(") || !strings.Contains(miss.Fix[1], "route-exclude-address:") {
+		t.Errorf("Fix 应同时包含 Script.js 与 Merge YAML 两种方案：%v", miss.Fix)
 	}
 
 	// 2. 完整配置（含超网 100.0.0.0/8 覆盖 100.64.0.0/10、EasyTier 子网、fake-ip-filter）不应报缺项。
@@ -558,14 +558,58 @@ func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
 			TUNStack:        "gvisor",
 			RouteExcludes:   []string{"100.0.0.0/8", "10.144.144.0/24"},
 			DNSEnhancedMode: "fake-ip",
-			FakeIPFilters:   []string{"+.tailscale.com", "+.stun.*"},
+			FakeIPFilters:   []string{"+.ts.net", "+.tailscale.com", "+.stun.*"},
 		},
 	})
 	if _, exists := ids(completeFS)["proxy.config_missing_excludes"]; exists {
 		t.Fatalf("完整排除配置不应报 proxy.config_missing_excludes：%v", completeFS)
 	}
 
-	// 3. 部分缺失（缺 EasyTier 子网和 stun.*）+ sing-box JSON 覆写片段验证。
+	// 2b. stun.*.* / +.stun.*.* 形式也应视为已覆盖 STUN 排除。
+	stunWildcardFS := Analyze(Facts{
+		OS:           "darwin",
+		Ifaces:       ifaces,
+		ProxyTUNs:    detectProxyTUNs(ifaces, nil),
+		HasTailscale: true,
+		TailscaleIfs: []platform.Interface{ifaces[2]},
+		ConfigAudit: &proxycfg.AuditSummary{
+			ClientName:      "Clash Verge Rev",
+			Format:          "mihomo-yaml",
+			TUNStack:        "gvisor",
+			RouteExcludes:   []string{"100.64.0.0/10"},
+			DNSEnhancedMode: "fake-ip",
+			FakeIPFilters:   []string{"+.ts.net", "+.tailscale.com", "stun.*.*"},
+		},
+	})
+	if _, exists := ids(stunWildcardFS)["proxy.config_missing_excludes"]; exists {
+		t.Fatalf("stun.*.* 应视为已覆盖 STUN fake-ip-filter：%v", stunWildcardFS)
+	}
+
+	// 2c. 自定义 fake-ip-range（如 28.0.0.0/8）命中 MagicDNS / 主动探针时应报劫持。
+	customRangeFS := Analyze(Facts{
+		OS:               "darwin",
+		Ifaces:           ifaces,
+		ProxyTUNs:        detectProxyTUNs(ifaces, nil),
+		HasTailscale:     true,
+		TailscaleIfs:     []platform.Interface{ifaces[2]},
+		MagicDNSName:     "mac.tail0000.ts.net",
+		MagicDNSAddrs:    []netip.Addr{addr("28.0.0.4")},
+		FakeIPProbeAddrs: []netip.Addr{addr("28.0.0.5")},
+		ConfigAudit: &proxycfg.AuditSummary{
+			ClientName:      "Clash Verge Rev",
+			Format:          "mihomo-yaml",
+			TUNStack:        "gvisor",
+			RouteExcludes:   []string{"100.64.0.0/10"},
+			DNSEnhancedMode: "fake-ip",
+			FakeIPRange:     "28.0.0.0/8",
+			FakeIPFilters:   []string{"+.ts.net", "+.tailscale.com", "stun.*.*"},
+		},
+	})
+	if gotCR := ids(customRangeFS); gotCR["proxy.magicdns_fakeip"].Severity != finding.Warn || !strings.Contains(gotCR["proxy.magicdns_fakeip"].Detail, "28.0.0.0/8") {
+		t.Fatalf("自定义 fake-ip-range 28.0.0.0/8 应触发 magicdns_fakeip：%v", gotCR)
+	}
+
+	// 3. 部分缺失（缺 EasyTier 子网、+.tailscale.com 和 stun.*.*）+ sing-box JSON 覆写片段验证。
 	partialSB := Analyze(Facts{
 		OS:           "linux",
 		Ifaces:       ifaces,
@@ -589,8 +633,8 @@ func TestConfigAuditFindingsAndPrivacy(t *testing.T) {
 	if !ok || sbMiss.Severity != finding.Warn {
 		t.Fatalf("sing-box 部分缺失应报 Warn：%v", partialSB)
 	}
-	if !strings.Contains(sbMiss.Detail, "10.144.144.0/24") || !strings.Contains(sbMiss.Detail, "stun.*") {
-		t.Errorf("detail 应列出 10.144.144.0/24 和 stun.*：%s", sbMiss.Detail)
+	if !strings.Contains(sbMiss.Detail, "10.144.144.0/24") || !strings.Contains(sbMiss.Detail, "stun.*.*") || !strings.Contains(sbMiss.Detail, "+.tailscale.com") {
+		t.Errorf("detail 应列出 10.144.144.0/24、+.tailscale.com 和 stun.*.*：%s", sbMiss.Detail)
 	}
 	sbMissEv := evidenceMap(sbMiss)
 	if strings.Contains(sbMissEv["missing_excludes"], "100.64.0.0/10") || strings.Contains(sbMissEv["missing_excludes"], "+.ts.net") {

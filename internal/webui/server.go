@@ -64,6 +64,10 @@ type Server struct {
 	probeMu       sync.Mutex
 	probeListener *probe.Listener
 	probeBindIP   string // 仅测试回环端到端时注入，生产留空
+
+	reportMu        sync.Mutex
+	cachedReport    engine.Report
+	hasCachedReport bool
 }
 
 // NewServer 创建 Web UI 服务实例，并生成一次性随机令牌。
@@ -153,6 +157,7 @@ func (s *Server) closeProbeListener() {
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/", s.handleIndex)
 	s.mux.HandleFunc("/api/diagnose", s.withAPIAuth(s.handleDiagnose))
+	s.mux.HandleFunc("/api/report/view", s.withAPIAuth(s.handleReportView))
 	s.mux.HandleFunc("/api/peer", s.withAPIAuth(s.handlePeer))
 	s.mux.HandleFunc("/api/tailscale", s.withAPIAuth(s.handleTailscale))
 	s.mux.HandleFunc("/api/mesh", s.withAPIAuth(s.handleMesh))
@@ -228,7 +233,124 @@ func (s *Server) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 	}
 	env := s.deps.NewEnv(s.deps.Timeout)
 	rep := engine.Run(r.Context(), env, "diagnose", s.deps.DiagnoseChecks(req.STUN))
+	s.cacheFullReport(rep)
 	s.writeReportJSON(w, rep, wantRedact)
+}
+
+type reportViewReq struct {
+	Redact *bool `json:"redact"`
+}
+
+func (s *Server) handleReportView(w http.ResponseWriter, r *http.Request) {
+	var req reportViewReq
+	if err := decodeJSONBody(w, r, 64<<10, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantRedact := true
+	if req.Redact != nil {
+		wantRedact = *req.Redact
+	}
+	s.reportMu.Lock()
+	has := s.hasCachedReport
+	var rep engine.Report
+	if has {
+		rep = cloneReport(s.cachedReport)
+	}
+	s.reportMu.Unlock()
+
+	if !has {
+		env := s.deps.NewEnv(s.deps.Timeout)
+		rep = engine.Run(r.Context(), env, "diagnose", s.deps.DiagnoseChecks(nil))
+		s.cacheFullReport(rep)
+	}
+	s.writeReportJSON(w, rep, wantRedact)
+}
+
+func (s *Server) cacheFullReport(rep engine.Report) {
+	s.reportMu.Lock()
+	s.cachedReport = cloneReport(rep)
+	s.hasCachedReport = true
+	s.reportMu.Unlock()
+}
+
+func (s *Server) mergeCachedSection(singleRep engine.Report) {
+	if len(singleRep.Sections) == 0 {
+		return
+	}
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+	if !s.hasCachedReport {
+		s.cachedReport = cloneReport(singleRep)
+		s.hasCachedReport = true
+		return
+	}
+	incoming := cloneSection(singleRep.Sections[0])
+	replaced := false
+	for i := range s.cachedReport.Sections {
+		if s.cachedReport.Sections[i].CheckID == incoming.CheckID {
+			s.cachedReport.Sections[i] = incoming
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.cachedReport.Sections = append(s.cachedReport.Sections, incoming)
+	}
+	if !singleRep.StartedAt.IsZero() {
+		s.cachedReport.StartedAt = singleRep.StartedAt
+	}
+	s.cachedReport.Summary = recomputeSummary(s.cachedReport.Sections)
+}
+
+func cloneReport(rep engine.Report) engine.Report {
+	out := rep
+	if rep.Sections != nil {
+		out.Sections = make([]engine.Section, len(rep.Sections))
+		for i, sec := range rep.Sections {
+			out.Sections[i] = cloneSection(sec)
+		}
+	}
+	return out
+}
+
+func cloneSection(sec engine.Section) engine.Section {
+	out := sec
+	if sec.Findings != nil {
+		out.Findings = make([]finding.Finding, len(sec.Findings))
+		for i, f := range sec.Findings {
+			cf := f
+			if f.Fix != nil {
+				cf.Fix = append([]string(nil), f.Fix...)
+			}
+			if f.Evidence != nil {
+				cf.Evidence = append([]finding.Evidence(nil), f.Evidence...)
+			}
+			out.Findings[i] = cf
+		}
+	}
+	return out
+}
+
+func recomputeSummary(sections []engine.Section) engine.Summary {
+	var sum engine.Summary
+	for _, s := range sections {
+		for _, f := range s.Findings {
+			switch f.Severity {
+			case finding.OK:
+				sum.OK++
+			case finding.Info:
+				sum.Info++
+			case finding.Warn:
+				sum.Warn++
+			case finding.Fail:
+				sum.Fail++
+			case finding.Skip:
+				sum.Skip++
+			}
+		}
+	}
+	return sum
 }
 
 type peerReq struct {
@@ -274,6 +396,7 @@ func (s *Server) handlePeer(w http.ResponseWriter, r *http.Request) {
 	rep := engine.Run(r.Context(), env, "peer", []engine.Check{
 		s.deps.PeerCheck(peer.Config{Target: ip, Ports: req.Ports, Profile: profile}),
 	})
+	s.mergeCachedSection(rep)
 	s.writeReportJSON(w, rep, wantRedact)
 }
 
@@ -297,6 +420,7 @@ func (s *Server) handleTailscale(w http.ResponseWriter, r *http.Request) {
 	rep := engine.Run(r.Context(), env, "tailscale", []engine.Check{
 		s.deps.TSCheck(tailscale.Config{Ping: req.Ping, Netcheck: req.Netcheck}),
 	})
+	s.mergeCachedSection(rep)
 	s.writeReportJSON(w, rep, wantRedact)
 }
 
@@ -320,6 +444,7 @@ func (s *Server) handleMesh(w http.ResponseWriter, r *http.Request) {
 	}
 	env := s.deps.NewEnv(s.deps.Timeout)
 	rep := engine.Run(r.Context(), env, "mesh", []engine.Check{check})
+	s.mergeCachedSection(rep)
 	s.writeReportJSON(w, rep, wantRedact)
 }
 
@@ -561,6 +686,7 @@ func (s *Server) handleProbeBench(w http.ResponseWriter, r *http.Request) {
 			},
 		},
 	})
+	s.mergeCachedSection(rep)
 	s.writeReportJSON(w, rep, wantRedact)
 }
 
@@ -585,8 +711,8 @@ func (s *Server) handleProxyOverride(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "clash-verge"
 	}
-	if format != "clash-verge" && format != "sing-box" {
-		writeJSONError(w, http.StatusBadRequest, `format 必须是 "clash-verge" 或 "sing-box"`)
+	if format != "clash-verge" && format != "clash-script" && format != "sing-box" {
+		writeJSONError(w, http.StatusBadRequest, `format 必须是 "clash-verge"、"clash-script" 或 "sing-box"`)
 		return
 	}
 
@@ -599,10 +725,14 @@ func (s *Server) handleProxyOverride(w http.ResponseWriter, r *http.Request) {
 	prefixes := proxycfg.NormalizeMeshPrefixes(collectMeshPrefixes(ifaces))
 
 	var filename, content string
-	if format == "sing-box" {
+	switch format {
+	case "sing-box":
 		filename = "tongle-sing-box-override.json"
 		content = proxycfg.GenerateSingBoxTUNOverrideJSON(prefixes)
-	} else {
+	case "clash-script":
+		filename = "tongle-clash-verge-script.js"
+		content = proxycfg.GenerateClashVergeScriptJS(prefixes, runtime.GOOS)
+	default:
 		filename = "tongle-clash-verge-override.yaml"
 		content = proxycfg.GenerateClashVergeMergeYAML(prefixes, runtime.GOOS)
 	}

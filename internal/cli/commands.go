@@ -138,14 +138,15 @@ func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Comman
 		Short: "检查代理软件（Clash 等 TUN 模式）会不会和 Tailscale 打架",
 		Example: `  tongle proxy-check
   tongle proxy-check --print-override
+  tongle proxy-check --print-override --override-format clash-script -o tongle-clash-verge-script.js
   tongle proxy-check --print-override --override-format sing-box -o tongle-sing-box-override.json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if printOverride {
 				format := strings.ToLower(strings.TrimSpace(overrideFormat))
-				if format != "clash-verge" && format != "sing-box" {
+				if format != "clash-verge" && format != "clash-script" && format != "sing-box" {
 					*exit = ExitError
-					return fmt.Errorf("无效的覆写格式 %q；请使用 clash-verge 或 sing-box", overrideFormat)
+					return fmt.Errorf("无效的覆写格式 %q；请使用 clash-verge、clash-script 或 sing-box", overrideFormat)
 				}
 				var ifaces []platform.Interface
 				if deps.newEnv != nil {
@@ -155,9 +156,12 @@ func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Comman
 				}
 				prefixes := collectMeshPrefixes(ifaces)
 				var content string
-				if format == "sing-box" {
+				switch format {
+				case "sing-box":
 					content = proxycfg.GenerateSingBoxTUNOverrideJSON(prefixes) + "\n"
-				} else {
+				case "clash-script":
+					content = proxycfg.GenerateClashVergeScriptJS(prefixes, runtime.GOOS) + "\n"
+				default:
 					content = proxycfg.GenerateClashVergeMergeYAML(prefixes, runtime.GOOS) + "\n"
 				}
 				if err := writeCLIOutput(cmd, g, []byte(content)); err != nil {
@@ -182,7 +186,7 @@ func newProxyCheckCmd(g *globalFlags, exit *int, deps runtimeDeps) *cobra.Comman
 	}
 	cmd.Flags().StringSliceVar(&targets, "target", nil, "指定要检查的 Tailscale IP（默认自动发现）")
 	cmd.Flags().BoolVar(&printOverride, "print-override", false, "输出可直接导入代理客户端的组网/STUN 排除覆写配置（不含节点、订阅或密钥）")
-	cmd.Flags().StringVar(&overrideFormat, "override-format", "clash-verge", "覆写配置格式：clash-verge 或 sing-box（需配合 --print-override）")
+	cmd.Flags().StringVar(&overrideFormat, "override-format", "clash-verge", "覆写配置格式：clash-verge、clash-script 或 sing-box（需配合 --print-override）")
 	return cmd
 }
 
