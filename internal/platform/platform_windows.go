@@ -13,7 +13,7 @@ import (
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
-// Windows 实现。负责任务：T02（见 docs/tasks/T02-platform-windows.md）。
+// Windows 平台采集实现。
 //
 // 一律用 sysexec.PowerShell 调 Get-Net* + ConvertTo-Json，禁止解析中文系统本地化命令输出。
 type routeTableCache struct {

@@ -89,7 +89,7 @@ func GuessKind(name string, loopback bool, addrs []netip.Prefix) IfKind {
 	case has(ethernetPrefixes):
 		return KindEthernet
 	default:
-		// macOS 的 en0/en1 可能是 Wi-Fi 也可能是有线，由 T01 用 networksetup 细分。
+		// macOS 的 en0/en1 可能是 Wi-Fi 也可能是有线，由 darwin 平台层用 networksetup 细分。
 		return KindUnknown
 	}
 }

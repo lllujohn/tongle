@@ -86,7 +86,7 @@
 | `tongle firewall` | 检查本机防火墙状态、网卡网络类别与远控/串流端口入站策略（只读） |
 | `tongle peer <对方IP>` | 检测同网段两台设备是否被校园网二层隔离（支持 `--ports 3389,22`） |
 | `tongle peer <对方IP> --profile moonlight` | 按远控 / 串流协议预设探测端口；可选 `moonlight`、`rdp`、`rustdesk`、`parsec`、`ssh` |
-| `tongle proxy-check` | 检查代理软件 TUN 路由、DNS fake-ip 与本地排除规则结构（支持 `--print-override [--override-format clash-verge\|sing-box]` 导出最小覆写配置） |
+| `tongle proxy-check` | 检查代理软件 TUN 路由、DNS fake-ip 与本地排除规则结构（支持 `--print-override [--override-format clash-script\|clash-verge\|sing-box]` 导出最小覆写配置） |
 | `tongle tailscale`（或 `tongle ts --ping --netcheck`） | 查看各节点直连/中继状态、实测真实往返延迟，并生成 DERP 中继延迟雷达（告警“代理套 DERP”） |
 | `tongle mesh` | 检查 EasyTier / ZeroTier / WireGuard 异地组网状态（只读） |
 | `tongle stream` | 检查本机 Sunshine / RDP / VNC / RustDesk / SSH 宿主就绪度与暴露风险 |
@@ -135,18 +135,19 @@ v0.3（已落地）
   换算最佳串流码率与 Sunshine Packet Size 处方
       │
       ▼
-v1.0.0（核心就绪，待发布）
+v1.0（已发布，最新 v1.0.2）
   物理网卡绕过 TUN 的 STUN + 只读 Captive Portal 探测
   双向 60fps UDP 探针（downlink/uplink，4MB 缓冲 + Cookie 防放大）
-  DERP 延迟雷达（--netcheck）+ 零隐私代理配置审计与覆写导出
+  DERP 延迟雷达（--netcheck）+ 零隐私代理配置审计与 Script.js 无损扩展脚本 / 覆写导出
   internal/checks/{firewall,mesh} + internal/diff + 事务式加固预览与回滚
   Web UI 永久保持只读 dry-run 预览
 ```
 
 - **v0.2（已落地）**：多组网 × 多串流跨层冲突裁判 + Linux 原生支持 + 一键脱敏求助摘要。
 - **v0.3（已落地）**：双端 90s 带认证临时 UDP 探针（`tongle listen` / `tongle bench`），实测 DF-MTU 分片黑洞与 60fps 视频突发帧抖动，输出串流处方。
-- **v1.0.1**：新增 Web UI 零 IO 脱敏/原值瞬时切换（`/api/report/view` 内存缓存 + 固定宽度玻璃控件）、无损追加式 Clash Verge `Script.js` 扩展脚本导出（`--override-format clash-script`）、macOS `IPNExtension`/`Tailscale`/`Moonlight` 进程直连规则，以及自定义 `fake-ip-range`（如 `28.0.0.0/8`）劫持识别。
 - **v1.0.0（已发布）**：物理网卡绕过代理 TUN 的 STUN 与只读 Captive Portal 检测、Cookie 防放大双向 60fps UDP 探针（`--direction downlink|uplink`）、Tailscale DERP 延迟雷达与“代理套 DERP”告警、零隐私代理配置审计与最小覆写导出（`--print-override` / `/api/proxy/override`），以及 `firewall` / `mesh` 深度检查、`tongle diff`、`internal/change` 事务式加固预览与快照回滚（Web UI 永久保持只读预览）。
+- **v1.0.1（已发布）**：新增 Web UI 零 IO 脱敏/原值瞬时切换（`/api/report/view` 内存缓存 + 固定宽度玻璃控件）、无损追加式 Clash Verge `Script.js` 扩展脚本导出（`--override-format clash-script`）、macOS `IPNExtension`/`Tailscale`/`Moonlight` 进程直连规则，以及自定义 `fake-ip-range`（如 `28.0.0.0/8`）劫持识别。
+- **v1.0.2（已发布）**：Clash Verge `Script.js` 补充国内 DoH `nameserver-policy` 防 fake-ip 回流，统一 CLI / Web UI 跨平台进程直连与无损覆写指引。
 
-- [AGENTS.md](AGENTS.md) · [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md) · [任务清单](docs/tasks/INDEX.md)
+- [架构说明](docs/ARCHITECTURE.md) · [诊断规则库](docs/RULES.md) · [文案规范](docs/STYLE.md) · [路线图](docs/ROADMAP.md)
 - 作者主页：[github.com/lllujohn](https://github.com/lllujohn) · 开源协议：[MIT License](LICENSE)

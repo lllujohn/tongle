@@ -49,11 +49,11 @@ func TestAnalyzeStatusRunningAndSameLANRelay(t *testing.T) {
 	if len(m["tailscale.self"]) != 1 || m["tailscale.self"][0].Severity != finding.Info {
 		t.Fatalf("应输出 tailscale.self：%v", m)
 	}
-	if !hasEvidence(m["tailscale.self"][0], "self_name", "yuehan-mbp") {
+	if !hasEvidence(m["tailscale.self"][0], "self_name", "campus-mac") {
 		t.Errorf("tailscale.self 应附带 self_name 证据：%+v", m["tailscale.self"][0].Evidence)
 	}
 
-	// desktop-463i93p 候选 10.20.5.6:41641 与本机 10.20.3.4/16 同网段却走 hkg → peer_relay_lan
+	// desktop-lab01 候选 10.20.5.6:41641 与本机 10.20.3.4/16 同网段却走 hkg → peer_relay_lan
 	lanRelays := m["tailscale.peer_relay_lan"]
 	if len(lanRelays) != 1 || lanRelays[0].Severity != finding.Warn {
 		t.Fatalf("应精确命中 1 条 tailscale.peer_relay_lan：%v", m)
@@ -69,16 +69,16 @@ func TestAnalyzeStatusRunningAndSameLANRelay(t *testing.T) {
 		t.Fatalf("ipad 应报 IPv6 直连：%v", directs)
 	}
 
-	// iphone-15-pro-max 空闲归并
-	if len(m["tailscale.peer_idle"]) != 1 || !strings.Contains(m["tailscale.peer_idle"][0].Detail, "iphone-15-pro-max") {
+	// mobile-phone 空闲归并
+	if len(m["tailscale.peer_idle"]) != 1 || !strings.Contains(m["tailscale.peer_idle"][0].Detail, "mobile-phone") {
 		t.Fatalf("空闲设备归并异常：%v", m["tailscale.peer_idle"])
 	}
 
-	// azure-pacific 离线归并
-	if len(m["tailscale.peer_offline"]) != 1 || !strings.Contains(m["tailscale.peer_offline"][0].Title, "azure-pacific") {
+	// linux-devbox 离线归并
+	if len(m["tailscale.peer_offline"]) != 1 || !strings.Contains(m["tailscale.peer_offline"][0].Title, "linux-devbox") {
 		t.Fatalf("离线设备归并异常：%v", m["tailscale.peer_offline"])
 	}
-	if !hasEvidence(m["tailscale.peer_offline"][0], "offline_peer", "azure-pacific") {
+	if !hasEvidence(m["tailscale.peer_offline"][0], "offline_peer", "linux-devbox") {
 		t.Errorf("peer_offline 应附带 offline_peer 证据：%+v", m["tailscale.peer_offline"][0].Evidence)
 	}
 }
@@ -108,7 +108,7 @@ func TestRunWithPingOverride(t *testing.T) {
 	}
 	fk := sysexec.NewFake()
 	fk.Set(string(b), "tailscale", "status", "--json")
-	fk.Set("pong from desktop-463i93p (100.101.1.3) via DERP(hkg) in 68ms\npong from desktop-463i93p (100.101.1.3) via 10.20.5.6:41641 in 2ms\n",
+	fk.Set("pong from desktop-lab01 (100.101.1.3) via DERP(hkg) in 68ms\npong from desktop-lab01 (100.101.1.3) via 10.20.5.6:41641 in 2ms\n",
 		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.3")
 	fk.Set("pong from ipad (100.101.1.4) via [2001:da8:1:2::9]:41641 in 4ms\n",
 		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.4")
@@ -330,7 +330,7 @@ func TestAnalyzeDERPViaProxy(t *testing.T) {
 	if !hasEvidence(fnd, "proxy_tun", "Mihomo（utun9）") {
 		t.Errorf("缺少 proxy_tun 证据：%+v", fnd.Evidence)
 	}
-	if !hasEvidence(fnd, "relayed_peers", "desktop-463i93p") {
+	if !hasEvidence(fnd, "relayed_peers", "desktop-lab01") {
 		t.Errorf("relayed_peers 证据异常：%+v", fnd.Evidence)
 	}
 	fixText := strings.Join(fnd.Fix, "\n")
@@ -353,7 +353,7 @@ func TestRunWithNetcheckAndProxyTUN(t *testing.T) {
 	fk := sysexec.NewFake()
 	fk.Set(string(statusRaw), "tailscale", "status", "--json")
 	fk.Set(string(ncRaw), "tailscale", "netcheck", "--format=json")
-	fk.Set("pong from desktop-463i93p (100.101.1.3) via DERP(hkg) in 88ms\n",
+	fk.Set("pong from desktop-lab01 (100.101.1.3) via DERP(hkg) in 88ms\n",
 		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.3")
 	fk.Set("pong from ipad (100.101.1.4) via [2001:da8:1:2::9]:41641 in 4ms\n",
 		"tailscale", "ping", "--c", "3", "--timeout", "2s", "100.101.1.4")

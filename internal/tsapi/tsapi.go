@@ -1,6 +1,6 @@
 // Package tsapi 读取 Tailscale 本地状态（tailscale status --json）。
 //
-// 【共享模块】T07 负责完善（ping 解析、netcheck），T06 只读使用。
+// 封装 tailscale status / ping / netcheck 的只读调用与解析。
 // 字段取自 tailscale 的 ipnstate.Status，只保留 tongle 用得到的部分；未知字段自动忽略，
 // 所以 Tailscale 升级新增字段不会导致解析失败。
 package tsapi

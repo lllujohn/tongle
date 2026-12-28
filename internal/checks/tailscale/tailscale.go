@@ -1,6 +1,5 @@
 // Package tailscale 读取 Tailscale 状态，告诉用户每台设备是直连还是走中继。
 //
-// 负责任务：T07（见 docs/tasks/T07-check-tailscale.md）。
 // 数据来源：`tailscale status --json`（禁止解析文本输出），可选 `tailscale ping`。
 package tailscale
 

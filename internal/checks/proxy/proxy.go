@@ -1,6 +1,5 @@
 // Package proxy 检查代理软件（Clash/mihomo/sing-box 的 TUN 模式）与组网工具（Tailscale）是否冲突。
 //
-// 负责任务：T06（见 docs/tasks/T06-check-proxy.md）。
 // 核心判据：用 Platform.RouteTo 问系统"发往某 IP 实际走哪块网卡"（最长前缀匹配的最终结果），
 // 不靠肉眼读路由表。
 package proxy

@@ -26,13 +26,13 @@ func TestString(t *testing.T) {
 		"ts fd7a:115c:a1e0::1234":                   "ts fd7a:115c:a1e0::x",
 		"时间 20:30:15 版本 v0.1.0 本机 127.0.0.1":        "时间 20:30:15 版本 v0.1.0 本机 127.0.0.1",
 		"DNS [2400:3200::1]:53 [2402:4e00::]:53":    "DNS [2400:3200::1]:53 [2402:4e00::]:53",
-		"域名 yuehan-mbp.tail9988.ts.net.":            "域名 <设备>.<tailnet>.ts.net.",
+		"域名 campus-mac.tail9988.ts.net.":            "域名 <设备>.<tailnet>.ts.net.",
 		"后缀 tail9988.ts.net":                        "后缀 <tailnet>.ts.net",
-		"路径 /Users/yuehan/Desktop/tongle":           "路径 /Users/<user>/Desktop/tongle",
+		"路径 /Users/alice/Desktop/tongle":            "路径 /Users/<user>/Desktop/tongle",
 		"共享 /Users/Shared/data":                     "共享 /Users/Shared/data",
 		"linux /home/alice/code":                    "linux /home/<user>/code",
-		`win C:\Users\yuehan\Desktop`:               `win C:\Users\<user>\Desktop`,
-		`winspace C:\Users\John Liu\Desktop`:        `winspace C:\Users\<user>\Desktop`,
+		`win C:\Users\alice\Desktop`:                `win C:\Users\<user>\Desktop`,
+		`winspace C:\Users\Alex Chen\Desktop`:       `winspace C:\Users\<user>\Desktop`,
 		"配对码 100.101.2.3:48921#a1b2c3d4e5f6":        "配对码 100.x.x.x:48921#<口令>",
 		"配对码v6 [fd7a:115c:a1e0::1]:48921#DEADbeef":  "配对码v6 [fd7a:115c:a1e0::x]:48921#<口令>",
 		"ZT nwid=8056c2e21c000001 已加入":              "ZT nwid=<网络ID> 已加入",
@@ -70,9 +70,9 @@ route: 64.0.0.0/2 198.18.0.0/15 0.0.0.0/0 0.0.0.0/1 128.0.0.0/1 10.0.0.0/8`
 
 func TestRedactorHostnamesAndJSONValidity(t *testing.T) {
 	payload := map[string]any{
-		"host":     "约翰的-MacBook-Pro",
-		"peer":     "desktop-463i93p.yak-bebop.ts.net.",
-		"win":      `C:\Users\John Liu\test\tongle.exe`,
+		"host":     "小明的-MacBook-Pro",
+		"peer":     "desktop-lab01.yak-bebop.ts.net.",
+		"win":      `C:\Users\Alex Chen\test\tongle.exe`,
 		"mac":      "40:73:4d:1b:00:02",
 		"ip":       "10.20.3.4/22",
 		"v6":       "2001:da8:1:2::3/64",
@@ -85,7 +85,7 @@ func TestRedactorHostnamesAndJSONValidity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New("约翰的-MacBook-Pro", "mac", "pc", "net", "home", "work", "my-pc", "pc1")
+	r := New("小明的-MacBook-Pro", "mac", "pc", "net", "home", "work", "my-pc", "pc1")
 	redacted := r.Bytes(raw)
 
 	var decoded map[string]string

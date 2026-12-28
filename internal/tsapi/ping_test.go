@@ -22,8 +22,8 @@ func TestDERPRegionName(t *testing.T) {
 
 func TestParsePingVariants(t *testing.T) {
 	// 1. 先 DERP 后打洞成功转为直连
-	punch := `pong from desktop-463i93p (100.101.1.3) via DERP(hkg) in 68ms
-pong from desktop-463i93p (100.101.1.3) via 10.20.5.6:41641 in 2ms
+	punch := `pong from desktop-lab01 (100.101.1.3) via DERP(hkg) in 68ms
+pong from desktop-lab01 (100.101.1.3) via 10.20.5.6:41641 in 2ms
 `
 	r1 := ParsePing(punch)
 	if r1.Kind != ConnDirect || r1.DirectAddr != "10.20.5.6:41641" || r1.RTT != 2*time.Millisecond || !r1.PunchedThrough {
@@ -31,8 +31,8 @@ pong from desktop-463i93p (100.101.1.3) via 10.20.5.6:41641 in 2ms
 	}
 
 	// 2. 纯 DERP 中继
-	relay := `pong from desktop-463i93p (100.101.1.3) via DERP(tok) in 85ms
-pong from desktop-463i93p (100.101.1.3) via DERP(tok) in 82ms
+	relay := `pong from desktop-lab01 (100.101.1.3) via DERP(tok) in 85ms
+pong from desktop-lab01 (100.101.1.3) via DERP(tok) in 82ms
 `
 	r2 := ParsePing(relay)
 	if r2.Kind != ConnRelay || r2.Relay != "tok" || r2.RTT != 82*time.Millisecond || r2.PunchedThrough {

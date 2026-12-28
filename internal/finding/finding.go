@@ -1,7 +1,6 @@
 // Package finding 定义"一条体检结论"的数据结构。
 //
-// 【契约文件】所有检查项、渲染器、JSON 输出都依赖这里的类型。
-// 执行任务时不得修改字段含义；确需变更请写到 docs/tasks/CHANGE_REQUESTS.md。
+// 所有检查项、渲染器与 JSON 输出均依赖本包定义的类型，字段含义对外保持向后兼容。
 package finding
 
 import (
@@ -92,8 +91,12 @@ func (f Finding) WithEvidence(key, value string) Finding {
 	return f
 }
 
-// NotImplemented 是功能尚未实现时的占位结论，task 为任务编号（如 "T05"）。
-func NotImplemented(checkID, what, task string) Finding {
+// NotImplemented 生成功能尚未实现时的占位结论。
+func NotImplemented(checkID, what, note string) Finding {
+	if note != "" {
+		return New(checkID+".not_implemented", Skip, what+"：尚未实现").
+			WithDetail("当前平台或版本暂未实现该项检查（%s）。", note)
+	}
 	return New(checkID+".not_implemented", Skip, what+"：尚未实现").
-		WithDetail("这项检查还在开发中，见 docs/tasks/%s。", task)
+		WithDetail("当前平台或版本暂未实现该项检查。")
 }

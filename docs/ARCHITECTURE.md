@@ -3,7 +3,7 @@
 ## 一句话
 
 `tongle` = **采集事实（platform）→ 纯函数判断（checks/*/Analyze）→ 渲染报告（report）**。
-每一层都可以单独测试，各任务通过固定接口并行开发。
+每一层都可以单独测试，各检查项通过稳定接口解耦。
 
 ## 目录结构
 
@@ -11,21 +11,23 @@
 tongle/
 ├── cmd/tongle/main.go            入口，只调用 cli.Execute()
 ├── internal/
-│   ├── cli/                      命令行：参数解析、组装检查项、输出、退出码（T10 打磨）
-│   ├── engine/        【契约】   Check 接口、并发运行、Report/JSON 格式
-│   ├── finding/       【契约】   一条结论的结构：ID/级别/标题/说明/怎么办/依据
-│   ├── netx/          【契约】   地址分类、MAC 解析等纯函数
-│   ├── sysexec/       【契约】   外部命令执行器 + Fake（测试回放）
+│   ├── cli/                      命令行：参数解析、组装检查项、输出、退出码
+│   ├── engine/                   Check 接口、并发运行、Report/JSON 格式
+│   ├── finding/                  一条结论的结构：ID/级别/标题/说明/怎么办/依据
+│   ├── netx/                     地址分类、MAC 解析等纯函数
+│   ├── sysexec/                  外部命令执行器 + Fake（测试回放）
 │   ├── platform/                 系统差异层
-│   │   ├── platform.go 【契约】  Platform 接口和数据类型
+│   │   ├── platform.go           Platform 接口和数据类型
 │   │   ├── common.go             跨平台网卡列表、类型猜测、Tailscale 查找
 │   │   ├── fake.go               测试用 Fake
-│   │   ├── platform_darwin.go    macOS 实现（T01）
-│   │   ├── parse_macos.go        macOS 输出解析（T01，无编译条件）
-│   │   ├── platform_windows.go   Windows 实现（T02）
-│   │   ├── parse_win.go          Windows JSON 解析（T02，无编译条件）
-│   │   ├── platform_other.go     Linux 等：仅供开发编译
-│   │   └── testdata/{darwin,windows}/   真实命令输出（已脱敏）
+│   │   ├── platform_darwin.go    macOS 实现
+│   │   ├── parse_macos.go        macOS 输出解析（无编译条件）
+│   │   ├── platform_windows.go   Windows 实现
+│   │   ├── parse_win.go          Windows JSON 解析（无编译条件）
+│   │   ├── platform_linux.go     Linux 实现
+│   │   ├── parse_linux.go        Linux ip -j JSON 解析（无编译条件）
+│   │   ├── platform_other.go     其他非主流平台占位实现
+│   │   └── testdata/{darwin,windows,linux}/   真实命令输出（已脱敏）
 │   ├── checks/
 │   │   ├── netinfo/              网络基础
 │   │   ├── firewall/             本机防火墙、网卡网络类别与入站策略冲突
@@ -42,16 +44,14 @@ tongle/
 │   ├── diff/                     改前/改后两份 JSON 报告差异对比与渲染
 │   ├── report/                   文本（中文）/ JSON / 单文件交互式 HTML 渲染（含 go:embed 前端）
 │   ├── webui/                    仅监听 127.0.0.1 的本地只读 Web UI（tongle ui，零外部依赖）
-│   ├── redact/                   脱敏（基础版已实现，T08 扩展）
+│   ├── redact/                   脱敏（IP、MAC、主机名、路径、tailnet 等）
 │   └── version/                  版本号（-ldflags 注入）
 ├── docs/
 │   ├── ARCHITECTURE.md           本文件
 │   ├── RULES.md                  诊断规则知识库（项目的核心资产）
 │   ├── STYLE.md                  文案规范
-│   ├── ROADMAP.md                路线图 + v0.2 设计
-│   └── tasks/                    任务卡 + 变更申请
+│   └── ROADMAP.md                路线图
 ├── scripts/                      一键安装脚本（install.sh / install.ps1）与真机数据采集脚本（生成 fixtures 原料）
-├── AGENTS.md                     执行模型总规则
 └── Makefile
 ```
 
@@ -104,14 +104,12 @@ func Analyze(f Facts) []finding.Finding { ... } // 纯函数：所有判断逻�
 
 - **错误不是异常**：采集失败要变成结论（Skip/Warn），而不是让整个程序退出。
 - `platform.ErrNotImplemented` → Skip；`ErrUnsupported` → 静默跳过或 Skip；其他错误 → Warn 并附上错误原文作为依据。
-- 检查项之间**互不调用**。需要共享的判断（例如"这块网卡是不是代理 TUN"）放到 `platform/common.go` 或 `netx`，由总工审核。
+- 检查项之间**互不调用**。需要共享的判断（例如"这块网卡是不是代理 TUN"）放到 `platform/common.go` 或 `netx`。
 - 如果某个检查需要外部网络（STUN、IPv6 连通性），把"发包"抽成小接口注入，测试用假实现。
 
-## 契约文件变更流程
+## JSON 报告兼容性约定
 
-1. 在 `docs/tasks/CHANGE_REQUESTS.md` 追加：想改什么、为什么、影响哪些任务；
-2. 总工批准后由总工（或指定任务）统一修改，并同步更新所有受影响的任务卡；
-3. 改了 JSON 字段 → `engine.SchemaVersion` + 1。
+`engine.Report` 与 `finding.Finding` 的 JSON 字段对外保持向后兼容；若需调整已有 JSON 字段结构或语义，须同步递增 `engine.SchemaVersion` 并更新 `docs/RULES.md`。
 
 ## 退出码
 

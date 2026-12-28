@@ -220,16 +220,16 @@ func TestStreamCommand(t *testing.T) {
 
 func TestRedactTailscaleDeviceNames(t *testing.T) {
 	findings := []finding.Finding{
-		finding.New("tailscale.self", finding.Info, "本机 johns-macbook-pro（100.101.1.2）").
-			WithEvidence("self_name", "johns-macbook-pro"),
-		finding.New("tailscale.peer_direct", finding.OK, "desktop-463i93p (windows)：IPv6 直连").
-			WithEvidence("peer", "desktop-463i93p"),
+		finding.New("tailscale.self", finding.Info, "本机 campus-macbook（100.101.1.2）").
+			WithEvidence("self_name", "campus-macbook"),
+		finding.New("tailscale.peer_direct", finding.OK, "desktop-lab01 (windows)：IPv6 直连").
+			WithEvidence("peer", "desktop-lab01"),
 		finding.New("tailscale.peer_idle", finding.Info, "1 台在线设备暂无流量").
-			WithDetail("空闲设备：johns-ipad (iOS)、bob (macOS)").
-			WithEvidence("idle_peer", "johns-ipad").
+			WithDetail("空闲设备：lab-tablet (iOS)、bob (macOS)").
+			WithEvidence("idle_peer", "lab-tablet").
 			WithEvidence("idle_peer", "bob"),
-		finding.New("tailscale.peer_offline", finding.Info, "离线设备 1 台：iphone-15-pro-max (iOS)").
-			WithEvidence("offline_peer", "iphone-15-pro-max"),
+		finding.New("tailscale.peer_offline", finding.Info, "离线设备 1 台：mobile-phone (iOS)").
+			WithEvidence("offline_peer", "mobile-phone"),
 	}
 
 	for _, jsonFlag := range []bool{false, true} {
@@ -243,7 +243,7 @@ func TestRedactTailscaleDeviceNames(t *testing.T) {
 			t.Fatalf("json=%v code=%d stderr=%s", jsonFlag, code, errBuf.String())
 		}
 		text := out.String()
-		for _, leaked := range []string{"johns-macbook-pro", "desktop-463i93p", "johns-ipad", "iphone-15-pro-max", "bob"} {
+		for _, leaked := range []string{"campus-macbook", "desktop-lab01", "lab-tablet", "mobile-phone", "bob"} {
 			if strings.Contains(text, leaked) {
 				t.Errorf("json=%v --redact 泄露了设备名 %q：\n%s", jsonFlag, leaked, text)
 			}
@@ -259,8 +259,8 @@ func TestRedactTailscaleDeviceNames(t *testing.T) {
 
 func TestHTMLReportExportAndRedaction(t *testing.T) {
 	findings := []finding.Finding{
-		finding.New("tailscale.self", finding.Info, "本机 johns-macbook-pro（100.101.1.2）").
-			WithEvidence("self_name", "johns-macbook-pro"),
+		finding.New("tailscale.self", finding.Info, "本机 campus-macbook（100.101.1.2）").
+			WithEvidence("self_name", "campus-macbook"),
 		finding.New("tailscale.peer_idle", finding.Info, "1 台在线设备暂无流量").
 			WithDetail("空闲设备：bob (macOS)").
 			WithEvidence("idle_peer", "bob"),
@@ -287,7 +287,7 @@ func TestHTMLReportExportAndRedaction(t *testing.T) {
 	if !strings.HasPrefix(htmlStr, "<!DOCTYPE html>") || !strings.Contains(htmlStr, `"mode":"static"`) || !strings.Contains(htmlStr, `"redacted":true`) {
 		t.Error("生成的 HTML 报告格式异常")
 	}
-	for _, leaked := range []string{"johns-macbook-pro", "100.101.1.2", `"bob"`} {
+	for _, leaked := range []string{"campus-macbook", "100.101.1.2", `"bob"`} {
 		if strings.Contains(htmlStr, leaked) {
 			t.Errorf("HTML 脱敏报告泄露了敏感内容 %q", leaked)
 		}

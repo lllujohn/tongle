@@ -1,6 +1,6 @@
 // Package engine 定义检查项接口，并负责并发运行检查、汇总成报告。
 //
-// 【契约文件】Check 接口和 Report 结构（含 JSON 字段名）是对外稳定格式：
+// Check 接口和 Report 结构（含 JSON 字段名）是对外稳定格式：
 // v0.3 的各校数据汇总会直接消费 `tongle diagnose --json --redact` 的输出。
 // 改 JSON 字段必须同时把 SchemaVersion 加 1。
 package engine

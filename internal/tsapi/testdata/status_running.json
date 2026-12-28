@@ -4,16 +4,16 @@
   "MagicDNSSuffix": "tail0000.ts.net",
   "Health": [],
   "Self": {
-    "HostName": "yuehan-mbp",
-    "DNSName": "yuehan-mbp.tail0000.ts.net.",
+    "HostName": "campus-mac",
+    "DNSName": "campus-mac.tail0000.ts.net.",
     "OS": "macOS",
     "TailscaleIPs": ["100.101.1.2", "fd7a:115c:a1e0::1"],
     "Online": true
   },
   "Peer": {
     "nodekey:aaaa": {
-      "HostName": "DESKTOP-463I93P",
-      "DNSName": "desktop-463i93p.tail0000.ts.net.",
+      "HostName": "DESKTOP-LAB01",
+      "DNSName": "desktop-lab01.tail0000.ts.net.",
       "OS": "windows",
       "TailscaleIPs": ["100.101.1.3", "fd7a:115c:a1e0::2"],
       "Addrs": ["10.20.5.6:41641", "114.214.0.10:41641"],
@@ -33,8 +33,8 @@
       "Active": true
     },
     "nodekey:cccc": {
-      "HostName": "iPhone",
-      "DNSName": "iphone-15-pro-max.tail0000.ts.net.",
+      "HostName": "Phone",
+      "DNSName": "mobile-phone.tail0000.ts.net.",
       "OS": "iOS",
       "TailscaleIPs": ["100.101.1.5"],
       "Relay": "tok",
@@ -42,8 +42,8 @@
       "Active": false
     },
     "nodekey:dddd": {
-      "HostName": "azure-pacific",
-      "DNSName": "azure-pacific.tail0000.ts.net.",
+      "HostName": "linux-devbox",
+      "DNSName": "linux-devbox.tail0000.ts.net.",
       "OS": "linux",
       "TailscaleIPs": ["100.101.1.6"],
       "Relay": "sin",

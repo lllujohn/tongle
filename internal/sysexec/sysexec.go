@@ -1,6 +1,6 @@
 // Package sysexec 封装"调用系统命令"。
 //
-// 【契约文件】所有检查项都必须通过 Runner 调用外部命令，禁止直接使用 os/exec，
+// 所有检查项与平台采集层均通过 Runner 调用外部命令，禁止直接使用 os/exec，
 // 这样单元测试可以用 Fake 回放真实命令输出（fixtures），不依赖本机环境。
 package sysexec
 

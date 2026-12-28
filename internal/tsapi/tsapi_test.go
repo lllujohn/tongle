@@ -8,7 +8,7 @@ import (
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
-// 注意：status_running.json 是按真实结构手写的样例。T07 拿到真机输出（脱敏后）应补充为 testdata/real_*.json。
+// status_running.json 是按 tailscale status --json 结构构造的脱敏测试样例。
 func TestParseStatusConn(t *testing.T) {
 	b, err := os.ReadFile("testdata/status_running.json")
 	if err != nil {
@@ -18,14 +18,14 @@ func TestParseStatusConn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.BackendState != "Running" || s.Self.Name() != "yuehan-mbp" {
+	if s.BackendState != "Running" || s.Self.Name() != "campus-mac" {
 		t.Fatalf("顶层字段解析错误：%+v", s)
 	}
 	want := map[string]ConnKind{
-		"desktop-463i93p":   ConnRelay,
-		"ipad":              ConnDirect,
-		"iphone-15-pro-max": ConnIdle,
-		"azure-pacific":     ConnOffline,
+		"desktop-lab01": ConnRelay,
+		"ipad":          ConnDirect,
+		"mobile-phone":  ConnIdle,
+		"linux-devbox":  ConnOffline,
 	}
 	peers := s.Peers()
 	if len(peers) != len(want) {

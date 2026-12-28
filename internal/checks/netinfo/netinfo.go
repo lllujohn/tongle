@@ -1,6 +1,4 @@
 // Package netinfo 检查网络基础：网卡、网关、IPv6、地址段冲突、多网卡分流。
-//
-// 负责任务：T03（在参考实现基础上补全 IPv6 连通性探测与多网卡提示）。
 package netinfo
 
 import (
@@ -142,7 +140,7 @@ func Analyze(f Facts) []finding.Finding {
 			WithEvidence("default_route", f.Default4.Raw))
 	case platform.IsNotImplemented(f.Default4Err):
 		out = append(out, finding.New("netinfo.gateway", finding.Skip, "网关检测：尚未实现").
-			WithDetail("见 docs/tasks/T01（macOS）/ T02（Windows）。"))
+			WithDetail("当前平台暂未实现默认网关读取。"))
 	case errors.Is(f.Default4Err, platform.ErrNoRoute):
 		out = append(out, finding.New("netinfo.no_default_route", finding.Fail, "没有默认路由：这台电脑现在没联网").
 			WithDetail("系统里找不到“默认出口”，所有发往外网的包都无处可去。").

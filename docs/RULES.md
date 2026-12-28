@@ -4,7 +4,7 @@
 > 代码必须与本表一致；新增/修改规则先改本表，再改代码。
 > 判据来自作者在校园网的实测，新学校的实测数据（v0.3 起）会继续补充到这里。
 
-状态：`已实现` / `待实现(Txx)` / `需真机验证`
+状态：`已实现` / `规划中`
 
 ---
 
@@ -13,9 +13,9 @@
 | ID | 级别 | 触发条件 | 给学生的要点 / 怎么办 | 状态 |
 |---|---|---|---|---|
 | `netinfo.iface_error` | Fail | 读不到网卡列表 | 贴报错到 Issue | 已实现 |
-| `netinfo.online` | OK | 拿到 IPv4 默认路由 | 显示出口网卡、网关 | 已实现（依赖 T01/T02） |
+| `netinfo.online` | OK | 拿到 IPv4 默认路由 | 显示出口网卡、网关 | 已实现 |
 | `netinfo.default_via_tunnel` | Info | 默认路由的出口是隧道网卡 | 多半开着代理 TUN/全局 VPN，见"代理冲突" | 已实现 |
-| `netinfo.gateway` | Skip | 平台层未实现 | — | 占位，T01/T02 完成后自然消失 |
+| `netinfo.gateway` | Skip | 平台层未实现 | — | 平台未实现时的回退占位 |
 | `netinfo.no_default_route` | Fail | `ErrNoRoute` | 连 Wi-Fi/插网线、完成校园网认证 | 已实现 |
 | `netinfo.gateway_error` | Warn | 其他错误 | 附错误原文 | 已实现 |
 | `netinfo.offline` | Fail | 没有已启用且有地址的物理网卡 | 打开 Wi-Fi / 插网线 | 已实现 |
@@ -90,14 +90,14 @@
 | `proxy.ts_route_hijacked` | **Fail** | 某个 Tailscale 目标的出口是代理 TUN | 发往 Tailscale 设备的流量被代理吃掉了（实测：Mac 上 `64/2 → utun6`）。给出排除 `100.64.0.0/10`、`fd7a:115c:a1e0::/48` 的配置片段（见下） | 已实现 |
 | `proxy.mesh_route_hijacked` | **Fail** | 某个 ZeroTier / EasyTier / WireGuard 组网子网目标的出口是代理 TUN | 发往组网设备的流量被代理接管，和 Tailscale 一样需要把这些虚拟网段加入代理排除列表 | 已实现 |
 | `proxy.mesh_route_ok` | OK | 组网子网目标的 `RouteTo` 出口是对应的组网虚拟网卡 | 组网流量没有进入代理 TUN，分流正常 | 已实现 |
-| `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现·需真机验证 |
+| `proxy.endpoint_via_tun` | Warn / Info | 默认路由指向代理 TUN 且存在未直连设备时为 **Warn**；默认路由指向代理 TUN 但所有在线设备均已直连，或仅拆分路由导向代理 TUN 且未全部直连时为 **Info** | 默认路由走 TUN 时外层打洞包会被代理转手；拆分路由下 Tailscale 通常会直接绑定物理网卡绕过，若 `tailscale --ping` 仍走中继再排查 | 已实现 |
 | `proxy.magicdns_fakeip` | Warn | 解析某个 `*.ts.net` 名字得到 `198.18.x.x` 或审计到的自定义 `fake-ip-range`（如 `28.0.0.0/8`） | 代理的 fake-ip 劫持了 MagicDNS：在 `fake-ip-filter` 里加 `+.ts.net`、`+.tailscale.com` | 已实现 |
 | `proxy.dns_fakeip_hijack` | Warn | 未触发 `proxy.magicdns_fakeip` 且存在代理 TUN 时，主动探测 `tongle-fakeip-probe.ts.net` 返回 `198.18.0.0/15` 或自定义 `fake-ip-range` 地址 | 在 `fake-ip-filter` 中加入 `+.ts.net`、`+.tailscale.com`、`+.home.arpa`、`+.lan`、`+.local`、`stun.*.*`，并将组网 / 串流进程加入 `PROCESS-NAME,...,DIRECT`（macOS 含 `IPNExtension`/`Tailscale`/`Moonlight`，Windows 用 `.exe`） | 已实现 |
 | `proxy.config_missing_excludes` | Warn | 检测到代理 TUN 且结构化审计本地 Clash Verge Rev / mihomo / sing-box 配置发现缺少组网 `route-exclude-address` 或 `fake-ip-filter`（不读取节点、订阅或密钥） | 推荐运行 `tongle proxy-check --print-override --override-format clash-script` 导出无损追加 `Script.js`（不覆盖原订阅白名单），或用默认 `clash-verge` / `sing-box` 覆写片段导入并重启 TUN | 已实现 |
 | `proxy.lan_captured` | Warn | `RouteTo(本网段内任意地址)` 出口是代理 TUN | 访问同网段设备的流量被代理接管：开启"绕过局域网" | 已实现 |
 | `proxy.tailscale_absent` | Skip | 没有 Tailscale 网卡且没指定目标 | 只报告 TUN 检测结果 | 已实现 |
 
-**配置片段（mihomo / Clash Verge Rev，T06 需逐条真机验证后再写进代码）**：
+**配置片段参考（mihomo / Clash Verge Rev；推荐使用 `tongle proxy-check --print-override --override-format clash-script` 导出无损追加脚本）**：
 
 ```yaml
 tun:
@@ -110,7 +110,7 @@ dns:
 rules:
   - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
   - IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve
-  - PROCESS-NAME,tailscaled,DIRECT        # Windows 为 tailscaled.exe；macOS GUI 版进程名待验证
+  - PROCESS-NAME,tailscaled,DIRECT        # macOS 独立/App Store 版一并放行 IPNExtension、Tailscale；Windows 为 tailscaled.exe
 ```
 
 ## tailscale — 直连 / 中继

@@ -9,7 +9,7 @@ import (
 	"github.com/lllujohn/tongle/internal/sysexec"
 )
 
-// macOS 实现。负责任务：T01（见 docs/tasks/T01-platform-macos.md）。
+// macOS 平台采集实现。
 type darwin struct{ exec sysexec.Runner }
 
 // New 返回当前系统的 Platform 实现。

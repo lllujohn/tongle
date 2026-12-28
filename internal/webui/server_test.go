@@ -49,8 +49,8 @@ func newTestServer(t *testing.T) *Server {
 					id:    "tailscale",
 					title: "Tailscale 连接",
 					findings: []finding.Finding{
-						finding.New("tailscale.self", finding.Info, "本机 johns-mbp（100.101.1.2）").
-							WithEvidence("self_name", "johns-mbp"),
+						finding.New("tailscale.self", finding.Info, "本机 campus-mac（100.101.1.2）").
+							WithEvidence("self_name", "campus-mac"),
 					},
 				},
 			}
@@ -170,7 +170,7 @@ func TestWebUIIndexAndAPIs(t *testing.T) {
 		t.Fatalf("/api/diagnose 状态码 = %d，响应：%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, "johns-mbp") || strings.Contains(body, "100.101.1.2") {
+	if strings.Contains(body, "campus-mac") || strings.Contains(body, "100.101.1.2") {
 		t.Fatalf("脱敏模式下泄露了设备名或 IP：%s", body)
 	}
 	var rep engine.Report
@@ -620,8 +620,8 @@ func TestWebUIReportViewInstantAndPreservesMergedSections(t *testing.T) {
 				id:    "tailscale",
 				title: "Tailscale 连接",
 				findings: []finding.Finding{
-					finding.New("tailscale.self", finding.Info, "本机 johns-mbp（100.101.1.2）").
-						WithEvidence("self_name", "johns-mbp"),
+					finding.New("tailscale.self", finding.Info, "本机 campus-mac（100.101.1.2）").
+						WithEvidence("self_name", "campus-mac"),
 				},
 			},
 		}
@@ -644,7 +644,7 @@ func TestWebUIReportViewInstantAndPreservesMergedSections(t *testing.T) {
 	if rec.Code != http.StatusOK || diagnoseCalls != 1 {
 		t.Fatalf("/api/diagnose 异常：code=%d calls=%d", rec.Code, diagnoseCalls)
 	}
-	if strings.Contains(rec.Body.String(), "johns-mbp") || strings.Contains(rec.Body.String(), "100.101.1.2") {
+	if strings.Contains(rec.Body.String(), "campus-mac") || strings.Contains(rec.Body.String(), "100.101.1.2") {
 		t.Fatalf("脱敏响应泄露了敏感信息：%s", rec.Body.String())
 	}
 
@@ -669,7 +669,7 @@ func TestWebUIReportViewInstantAndPreservesMergedSections(t *testing.T) {
 		t.Fatalf("切换原值不应重跑 DiagnoseChecks：calls=%d", diagnoseCalls)
 	}
 	rawBody := rec.Body.String()
-	if !strings.Contains(rawBody, "johns-mbp") || !strings.Contains(rawBody, "100.101.1.2") || !strings.Contains(rawBody, "10.20.1.88") {
+	if !strings.Contains(rawBody, "campus-mac") || !strings.Contains(rawBody, "100.101.1.2") || !strings.Contains(rawBody, "10.20.1.88") {
 		t.Fatalf("原值响应缺少真实信息或丢失了已合并的 peer 章节：%s", rawBody)
 	}
 
@@ -682,7 +682,7 @@ func TestWebUIReportViewInstantAndPreservesMergedSections(t *testing.T) {
 		t.Fatalf("/api/report/view 脱敏失败：code=%d calls=%d", rec.Code, diagnoseCalls)
 	}
 	maskedBody := rec.Body.String()
-	if strings.Contains(maskedBody, "johns-mbp") || strings.Contains(maskedBody, "100.101.1.2") || strings.Contains(maskedBody, "10.20.1.88") {
+	if strings.Contains(maskedBody, "campus-mac") || strings.Contains(maskedBody, "100.101.1.2") || strings.Contains(maskedBody, "10.20.1.88") {
 		t.Fatalf("脱敏响应泄露了真实信息：%s", maskedBody)
 	}
 	if !strings.Contains(maskedBody, `"check_id": "peer"`) {

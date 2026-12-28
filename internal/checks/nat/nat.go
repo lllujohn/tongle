@@ -1,6 +1,5 @@
 // Package nat 用 STUN 判断 UDP 是否通、NAT 是"容易打洞"还是"难打洞"。
 //
-// 负责任务：T04（见 docs/tasks/T04-check-nat.md）。
 // 核心算法：用【同一个】UDP socket 向 ≥2 个不同 IP 的 STUN 服务器发 Binding 请求，
 // 比较映射出来的公网端口和出口 IP 是否一致。
 package nat

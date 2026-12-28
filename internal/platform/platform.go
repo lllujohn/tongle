@@ -1,9 +1,7 @@
-// Package platform 屏蔽 macOS / Windows 差异，向检查项提供"原始事实"。
+// Package platform 屏蔽 macOS / Windows / Linux 系统差异，向检查项提供"原始事实"。
 //
-// 【契约文件】Platform 接口与本文件中的类型是各任务之间的边界：
-//   - T01 实现 platform_darwin.go（macOS）
-//   - T02 实现 platform_windows.go（Windows）
-//   - 检查项（checks/*）只能通过这个接口取数据，测试时用 Fake。
+// Platform 接口与本文件中的类型是系统采集层与诊断规则层（checks/*）之间的边界：
+// 检查项只通过 Platform 接口读取数据，单元测试使用 Fake 回放。
 //
 // 分层规则：
 //  1. platform 只"采集 + 解析"，不做诊断判断（判断写在 checks/* 的 Analyze 里）。
@@ -106,7 +104,7 @@ type Neighbor struct {
 // Platform 是各操作系统需要实现的接口。所有方法都必须：
 //   - 尊重 ctx 超时；
 //   - 不需要管理员权限；
-//   - 不修改任何系统设置（v0.1 只读）。
+//   - 不修改任何系统设置（采集层永久只读）。
 type Platform interface {
 	// Name 返回 "darwin" / "windows" / runtime.GOOS。
 	Name() string
